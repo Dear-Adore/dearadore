@@ -1,11 +1,13 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, memo } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { motion, LayoutGroup } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { LayoutGrid, ShoppingBag, User } from 'lucide-react';
 import CreateButton from './CreateButton';
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 const navItems = [
   { label: 'Beranda', path: '/', icon: LayoutGrid },
@@ -13,67 +15,95 @@ const navItems = [
   { label: 'Akun', path: '/akun', icon: User },
 ];
 
-const Navbar = ({ isPlaying, toggleMusic, theme, toggleTheme }) => {
+// Spec §3: consistent spring physics across all interactions
+const SPRING = { type: 'spring', stiffness: 300, damping: 30 };
+
+const Navbar = () => {
   const pathname = usePathname();
   const navbarRef = useRef(null);
+  const isFirstMount = useRef(true);
 
-  // State koordinat lokal active pill
+  // Spec §4: local-coordinate pill state — never absolute/document coordinates
   const [pillStyle, setPillStyle] = useState({ left: 0, width: 0, top: 0, height: 0, opacity: 0 });
+  // Spec §2: magnetic displacement — which path is currently hovered
+  const [hoveredPath, setHoveredPath] = useState(null);
   const [isMobile, setIsMobile] = useState(false);
-  const [isReady, setIsReady] = useState(false);
 
   useEffect(() => {
-    const timer = setTimeout(() => setIsReady(true), 150);
-    return () => clearTimeout(timer);
+    isFirstMount.current = false;
+    const check = () => setIsMobile(window.innerWidth < 640);
+    check();
+    window.addEventListener('resize', check);
+    return () => window.removeEventListener('resize', check);
   }, []);
 
-  useEffect(() => {
-    const checkMobile = () => setIsMobile(window.innerWidth < 640);
-    checkMobile();
-    window.addEventListener('resize', checkMobile);
-    return () => window.removeEventListener('resize', checkMobile);
-  }, []);
-
-  const getActiveItem = () => {
-    return navItems.find((item) => {
-      if (item.path === '/') {
-        return pathname === '/' || pathname === '/beranda';
-      }
-      if (item.path === '/akun') { return pathname.startsWith('/akun'); } return pathname.startsWith(item.path);
-    });
+  // Spec §2: magnetic displacement algorithm
+  const getHoverOffset = (path) => {
+    if (!hoveredPath) return 0;
+    const paths = navItems.map((i) => i.path);
+    const hoveredIndex = paths.indexOf(hoveredPath);
+    const currentIndex = paths.indexOf(path);
+    if (currentIndex < hoveredIndex) return -10;  // push left
+    if (currentIndex > hoveredIndex) return 10;   // push right
+    return 0;                                      // hovered item stays
   };
 
-  const activeItem = getActiveItem();
-  const activePath = activeItem ? activeItem.path : null;
+  const getActiveItem = () =>
+    navItems.find((item) => {
+      if (item.path === '/') return pathname === '/' || pathname === '/beranda';
+      if (item.path === '/akun') return pathname.startsWith('/akun');
+      return pathname.startsWith(item.path);
+    });
 
-  // Mengukur posisi DOM active item secara independen dari scroll halaman
-  useEffect(() => {
+  const activeItem = getActiveItem();
+  const activePath = activeItem?.path ?? null;
+
+  // Spec §4: pill also gets magnetic displacement + scale when its item is hovered
+  const activeHoverOffset = activePath ? getHoverOffset(activePath) : 0;
+  const isActiveHovered = hoveredPath === activePath;
+
+  // Measure local offsetLeft/offsetTop synchronously before paint
+  useIsomorphicLayoutEffect(() => {
     const updatePill = () => {
       const activeEl = navbarRef.current?.querySelector('.nav-item.active');
       if (activeEl) {
-        setPillStyle({
-          left: activeEl.offsetLeft,
-          width: activeEl.offsetWidth,
-          top: activeEl.offsetTop,
-          height: activeEl.offsetHeight,
-          opacity: 1,
+        const nextLeft = activeEl.offsetLeft;
+        const nextWidth = activeEl.offsetWidth;
+        const nextTop = activeEl.offsetTop;
+        const nextHeight = activeEl.offsetHeight;
+
+        setPillStyle((prev) => {
+          if (
+            prev.opacity === 1 &&
+            prev.left === nextLeft &&
+            prev.width === nextWidth &&
+            prev.top === nextTop &&
+            prev.height === nextHeight
+          ) {
+            return prev;
+          }
+          return {
+            left: nextLeft,
+            width: nextWidth,
+            top: nextTop,
+            height: nextHeight,
+            opacity: 1,
+          };
         });
       } else {
-        setPillStyle((prev) => ({ ...prev, opacity: 0 }));
+        setPillStyle((prev) => (prev.opacity === 0 ? prev : { ...prev, opacity: 0 }));
       }
     };
 
     updatePill();
 
-    // Loop pelacakan layout (30 frame) untuk sinkronisasi animasi text-width expansion di mobile
+    // Track text-width expansion on route change without unnecessary state churn
     let frameId;
     let count = 0;
     const tick = () => {
       updatePill();
       count++;
-      if (count < 30) {
-        frameId = requestAnimationFrame(tick);
-      }
+      if (count < 20) frameId = requestAnimationFrame(tick);
     };
     frameId = requestAnimationFrame(tick);
     window.addEventListener('resize', updatePill);
@@ -84,103 +114,109 @@ const Navbar = ({ isPlaying, toggleMusic, theme, toggleTheme }) => {
     };
   }, [pathname, isMobile]);
 
-  // Sembunyikan navbar global jika berada di halaman detail undangan atau form buat pesanan atau halaman admin/sales
+  // Soft-hide on internal pages so component remains mounted and never re-triggers entrance animations
   const isKatalogDetail = pathname?.startsWith('/katalog/') && pathname !== '/katalog';
-  const isBuatUndangan = pathname === '/buat-undangan' || pathname?.startsWith('/buat-undangan');
+  const isBuatUndangan = pathname?.startsWith('/buat-undangan');
   const isAdminPage = pathname?.startsWith('/admin');
   const isSalesPage = pathname?.startsWith('/sales');
-  if (isKatalogDetail || isBuatUndangan || isAdminPage || isSalesPage) {
-    return null;
-  }
+  const isHidden = Boolean(isKatalogDetail || isBuatUndangan || isAdminPage || isSalesPage);
 
   return (
-    <LayoutGroup>
-      <div className="navbar-wrapper">
-        {/* MAIN LIVING NAVBAR FLOATING ISLAND */}
-        <motion.nav
-          ref={navbarRef}
-          className="navbar"
-          initial={{ y: 50, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          transition={
-            isReady
-              ? { type: "spring", stiffness: 260, damping: 25 }
-              : { type: "tween", duration: 0 }
-          }
-        >
-          {/* PERSISTENT ACTIVE PILL */}
-          {pillStyle.opacity > 0 && (
-            <motion.div
-              className="active-pill"
-              animate={{
-                left: pillStyle.left,
-                width: pillStyle.width,
-                top: pillStyle.top,
-                height: pillStyle.height,
-              }}
-              transition={
-                isReady
-                  ? { type: "spring", stiffness: 300, damping: 30 }
-                  : { type: "tween", duration: 0 }
-              }
-              style={{
-                position: 'absolute',
-                opacity: pillStyle.opacity,
-                pointerEvents: 'none',
-                zIndex: 1,
-              }}
-            />
-          )}
+    <div
+      className="navbar-wrapper"
+      style={{
+        opacity: isHidden ? 0 : 1,
+        transform: isHidden ? 'translateY(100px)' : 'translateY(0)',
+        pointerEvents: isHidden ? 'none' : 'auto',
+        transition: 'transform 0.3s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.25s ease',
+      }}
+    >
+      {/* Centering via margin:auto + width:max-content (no translateX) */}
+      <motion.nav
+        ref={navbarRef}
+        className="navbar"
+        initial={false}
+        animate={{ y: 0, opacity: 1 }}
+        transition={SPRING}
+        onMouseLeave={() => setHoveredPath(null)}
+      >
+        {/* Persistent pill, always in DOM as sibling of nav items */}
+        {pillStyle.opacity > 0 && (
+          <motion.div
+            className="active-pill"
+            animate={{
+              left: pillStyle.left,
+              width: pillStyle.width,
+              top: pillStyle.top,
+              height: pillStyle.height,
+              x: activeHoverOffset,
+              scale: isActiveHovered ? 1.1 : 1,
+            }}
+            transition={SPRING}
+            style={{
+              position: 'absolute',
+              opacity: pillStyle.opacity,
+              pointerEvents: 'none',
+              zIndex: 0,
+            }}
+          />
+        )}
 
-          {navItems.map((item) => {
-            const isCurrentActive =
-              item.path === '/'
-                ? pathname === '/' || pathname === '/beranda'
-                : item.path === '/akun' ? pathname.startsWith('/akun') : pathname.startsWith(item.path);
+        {navItems.map((item) => {
+          const isActive =
+            item.path === '/'
+              ? pathname === '/' || pathname === '/beranda'
+              : item.path === '/akun'
+              ? pathname.startsWith('/akun')
+              : pathname.startsWith(item.path);
 
-            const IconComponent = item.icon;
+          const offset = getHoverOffset(item.path);
+          const isHovered = hoveredPath === item.path;
+          const Icon = item.icon;
 
-            return (
-              <Link
-                key={item.path}
-                href={item.path}
-                className={isCurrentActive ? 'nav-item active' : 'nav-item'}
+          return (
+            <Link
+              key={item.path}
+              href={item.path}
+              className={`nav-item${isActive ? ' active' : ''}`}
+              onMouseEnter={() => setHoveredPath(item.path)}
+            >
+              {/* Magnetic x displacement + hover scale + tap scale */}
+              <motion.div
+                className="nav-item-content"
+                animate={{
+                  x: offset,
+                  scale: isHovered ? 1.1 : 1,
+                }}
+                whileTap={{ scale: 0.95 }}
+                transition={SPRING}
               >
-                <motion.div
-                  className="nav-item-content"
-                  whileTap={{ scale: 0.95 }}
-                >
-                  <span className="nav-item-icon">
-                    <IconComponent size={18} strokeWidth={2.2} />
-                  </span>
-                  <motion.span
-                    className="nav-item-label"
-                    animate={{
-                      width: isMobile ? (isCurrentActive ? "auto" : 0) : "auto",
-                      opacity: isMobile ? (isCurrentActive ? 1 : 0) : 1,
-                      marginLeft: isMobile && !isCurrentActive ? 0 : 4,
-                    }}
-                    transition={
-                      isReady
-                        ? { type: "spring", stiffness: 300, damping: 30 }
-                        : { type: "tween", duration: 0 }
-                    }
-                  >
-                    {item.label}
-                  </motion.span>
-                </motion.div>
-              </Link>
-            );
-          })}
-        </motion.nav>
+                <span className="nav-item-icon">
+                  <Icon size={18} strokeWidth={2.2} />
+                </span>
 
-        {/* DE-ATTACHED FLOATING CREATE BUTTON */}
-        <CreateButton />
-      </div>
-    </LayoutGroup>
+                {/* Spring-animated label width for mobile expand */}
+                <motion.span
+                  className="nav-item-label"
+                  animate={{
+                    width: isMobile ? (isActive ? 'auto' : 0) : 'auto',
+                    opacity: isMobile ? (isActive ? 1 : 0) : 1,
+                    marginLeft: isMobile && !isActive ? 0 : 4,
+                  }}
+                  transition={SPRING}
+                  style={{ overflow: 'hidden', whiteSpace: 'nowrap', display: 'inline-block' }}
+                >
+                  {item.label}
+                </motion.span>
+              </motion.div>
+            </Link>
+          );
+        })}
+      </motion.nav>
+
+      <CreateButton />
+    </div>
   );
 };
 
-export default Navbar;
-
-
+export default memo(Navbar);

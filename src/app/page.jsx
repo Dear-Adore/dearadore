@@ -110,12 +110,21 @@ export default async function Home() {
                   loop
                   muted
                   playsInline
+                  preload="none"
+                  poster="https://res.cloudinary.com/eg03frb2/image/upload/f_auto,q_auto,w_600/v1791287079/coquette_pastel"
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />
               </div>
 
               <div className="phone-png-overlay">
-                <Image src="/mock-ip.png" alt="" fill sizes="300px" className="phone-png-img" priority />
+                <Image
+                  src="https://res.cloudinary.com/eg03frb2/image/upload/f_auto,q_auto,w_320/v1792576241/mock-ip.png"
+                  alt="Mock iPhone Frame"
+                  fill
+                  sizes="320px"
+                  className="phone-png-img"
+                  priority
+                />
               </div>
             </div>
           </div>

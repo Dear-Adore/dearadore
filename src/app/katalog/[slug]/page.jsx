@@ -269,7 +269,7 @@ export default function ProductDetail({ params }) {
             {/* OVERLAID TRANSPARENT IPHONE PNG FRAME */}
             <div className="phone-png-overlay">
               <Image
-                src="/mock-ip.png"
+                src="https://res.cloudinary.com/eg03frb2/image/upload/f_auto,q_auto,w_360/v1792576241/mock-ip.png"
                 alt="Phone Frame"
                 fill
                 sizes="360px"

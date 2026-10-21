@@ -40,6 +40,16 @@ export default function KatalogPage() {
   
   useEffect(() => {
     async function loadProducts() {
+      // ponytail: AdoreCache uses localStorage with 15-min TTL.
+      // Ceiling: stale products if admin edits mid-session.
+      // Upgrade: BroadcastChannel from admin panel to bust this key.
+      const cached = AdoreCache.get('katalog_products');
+      if (cached) {
+        setDbProducts(cached);
+        setIsLoading(false);
+        return;
+      }
+
       const res = await getProducts();
       if (res.success) {
         const active = res.data.filter(p => p.status === 'Aktif');
@@ -60,6 +70,7 @@ export default function KatalogPage() {
           features: p.features || [],
           tags: p.tags || []
         }));
+        AdoreCache.set('katalog_products', mapped);
         setDbProducts(mapped);
       } else {
         console.error("DB Error:", res.error);
