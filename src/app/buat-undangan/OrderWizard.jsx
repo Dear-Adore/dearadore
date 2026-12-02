@@ -1,8 +1,12 @@
 'use client';
 import { getProducts } from '../actions/adminActions';
-import { validatePromoCode } from '../actions/projectActions';
-import { createOrder, deleteOrder } from '../actions/orderActions';
-
+import { validatePromoCode, deleteDraft } from '../actions/projectActions';
+import {
+  createOrder,
+  deleteOrder,
+  getOrderForForm,
+  submitManualOrderForm,
+} from '../actions/orderActions';
 
 import { useState, useEffect, useMemo, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
@@ -13,18 +17,18 @@ import {
   ChevronRight,
   ChevronLeft,
   Plus,
-  Trash2,
   X,
-  CreditCard,
-  QrCode,
-  Building,
-  UploadCloud,
   ArrowUpRight,
-  Save,
   Tag,
 } from 'lucide-react';
-import { saveDraft, deleteDraft } from '../actions/projectActions';
-import { calculateOrderPricing } from '../../lib/pricingEngine';
+import {
+  calculateOrderPricing,
+  computeAddonBreakdown,
+  getEnabledFeatureFlags,
+  formatPromoLabel,
+  ADDON_PRICES,
+} from '../../lib/pricingEngine';
+import { getChannelMeta } from '../../lib/orderSchema';
 import { auth } from '../../lib/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 
@@ -46,63 +50,114 @@ const hoursList = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'
 const minutesList = ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'];
 
 function OrderWizardContent({ salesMode = false }) {
-  const DRAFT_KEY = salesMode ? 'dearadore_sales_draft' : 'dearadore_order_draft';
-  const homePath = salesMode ? '/sales' : '/akun';
   const searchParams = useSearchParams();
   const router = useRouter();
   const themeId = searchParams.get('theme');
+  const manualOrderId = searchParams.get('order');
+  const manualOrderToken = searchParams.get('token');
+  const isManualLink = Boolean(manualOrderId && manualOrderToken);
+
+  const DRAFT_KEY = isManualLink
+    ? `dearadore_manual_${manualOrderId}`
+    : salesMode
+    ? 'dearadore_sales_draft'
+    : 'dearadore_order_draft';
+  const homePath = salesMode ? '/sales' : '/akun';
 
   const [selectedTheme, setSelectedTheme] = useState(null);
+  const [manualOrder, setManualOrder] = useState(null);
+  const [manualLinkError, setManualLinkError] = useState('');
   const [allProducts, setAllProducts] = useState([]);
   const [dbLoading, setDbLoading] = useState(true);
-  
+
   const [activeThemeId, setActiveThemeId] = useState(themeId);
   const [showThemeSearchModal, setShowThemeSearchModal] = useState(false);
   const [themeSearchQuery, setThemeSearchQuery] = useState('');
 
+  const showBill = isManualLink ? Boolean(manualOrder?.showBill) : true;
+  const maxStage = showBill ? 3 : 2;
+
   useEffect(() => {
-    async function fetchTheme() {
+    async function loadInitialConfig() {
+      setDbLoading(true);
       try {
+        if (isManualLink) {
+          const res = await getOrderForForm(manualOrderId, manualOrderToken);
+          if (!res.success) {
+            setManualLinkError(res.error || 'Tautan pesanan tidak valid atau sudah kadaluarsa.');
+            setDbLoading(false);
+            return;
+          }
+
+          const orderCfg = res.data;
+          setManualOrder(orderCfg);
+          setOrderId(orderCfg.id);
+          setSelectedTheme(orderCfg.theme);
+          setActiveThemeId(orderCfg.theme.id);
+          setCmsEssentialFeatures(
+            orderCfg.theme.essentialFeatures?.length
+              ? orderCfg.theme.essentialFeatures
+              : DEFAULT_ESSENTIAL_FEATURES
+          );
+
+          if (orderCfg.prefill?.clientName || orderCfg.prefill?.clientWa) {
+            setFormData((prev) => ({
+              ...prev,
+              contactName: prev.contactName || orderCfg.prefill.clientName || '',
+              contactPhone: prev.contactPhone || orderCfg.prefill.clientWa || '',
+            }));
+          }
+
+          if (!orderCfg.showBill) {
+            setCurrentStage((prev) => (prev > 2 ? 2 : prev));
+          }
+          setDbLoading(false);
+          return;
+        }
+
         const res = await getProducts();
         if (res.success) {
           setAllProducts(res.data);
           if (activeThemeId) {
-            const found = res.data.find(p => p.id === activeThemeId);
+            const found = res.data.find((p) => p.id === activeThemeId);
             if (found) {
               setSelectedTheme({
                 id: found.id,
                 name: found.name,
                 category: found.category,
                 basePrice: found.price,
-                essentialFeatures: found.features || DEFAULT_ESSENTIAL_FEATURES
+                essentialFeatures: found.features || DEFAULT_ESSENTIAL_FEATURES,
               });
               setCmsEssentialFeatures(found.features || DEFAULT_ESSENTIAL_FEATURES);
             }
           }
         }
-      } catch (err) {}
+      } catch (err) {
+        if (isManualLink) {
+          setManualLinkError('Gagal memuat konfigurasi pesanan.');
+        }
+      }
       setDbLoading(false);
     }
-    fetchTheme();
-  }, [activeThemeId]);
+    loadInitialConfig();
+  }, [activeThemeId, isManualLink, manualOrderId, manualOrderToken]);
 
   const [currentStage, setCurrentStage] = useState(searchParams.get('stage') ? parseInt(searchParams.get('stage'), 10) : 1);
   const [showExitModal, setShowExitModal] = useState(false);
-  const [isSavedNotification, setIsSavedNotification] = useState(false);
 
-  // Fitur Esensial Dinamis dikontrol oleh DB
+  // Fitur Esensial Dinamis dikontrol oleh DB (single source of truth in pricingEngine.js)
   const [cmsEssentialFeatures, setCmsEssentialFeatures] = useState([...DEFAULT_ESSENTIAL_FEATURES]);
 
-
-  const isCountdownEnabled = cmsEssentialFeatures.some(f => f.toLowerCase().includes('countdown timer'));
-  const isDressCodeEnabled = cmsEssentialFeatures.some(f => f.toLowerCase().includes('dress code'));
-  const isGalleryEnabled = cmsEssentialFeatures.some(f => f.toLowerCase().includes('gallery') || f.toLowerCase().includes('galeri foto'));
-  const isAmplopDigitalEnabled = cmsEssentialFeatures.some(f => f.toLowerCase().includes('amplop digital'));
-  const isMenuSelectionEnabled = cmsEssentialFeatures.some(f => f.toLowerCase().includes('menu selection'));
-  const isLiveStreamingEnabled = cmsEssentialFeatures.some(f => f.toLowerCase().includes('live streaming'));
-  const isQrCheckinEnabled = cmsEssentialFeatures.some(f => f.toLowerCase().includes('qr code check-in') || f.toLowerCase().includes('qr checkin'));
-  const isVideoEnabled = cmsEssentialFeatures.some(f => f.toLowerCase().includes('video'));
-  const isCustomDomainEnabled = cmsEssentialFeatures.some(f => f.toLowerCase().includes('custom domain'));
+  const enabledFlags = useMemo(() => getEnabledFeatureFlags(cmsEssentialFeatures), [cmsEssentialFeatures]);
+  const isCountdownEnabled = enabledFlags.countdownTimer;
+  const isDressCodeEnabled = enabledFlags.dressCode;
+  const isGalleryEnabled = enabledFlags.gallery;
+  const isAmplopDigitalEnabled = enabledFlags.gift;
+  const isMenuSelectionEnabled = enabledFlags.menuSelection;
+  const isLiveStreamingEnabled = enabledFlags.liveStreaming;
+  const isQrCheckinEnabled = enabledFlags.qrCheckin;
+  const isVideoEnabled = enabledFlags.video;
+  const isCustomDomainEnabled = enabledFlags.customDomain;
 
 
   const goToStage = (st) => {
@@ -233,11 +288,12 @@ function OrderWizardContent({ salesMode = false }) {
     }
   }, []);
 
-  // Muat info user
+  // Muat info user (lewati saat mengisi form manual link agar tidak menimpa data klien)
   useEffect(() => {
+    if (isManualLink) return;
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (user) {
-        setFormData(prev => ({
+        setFormData((prev) => ({
           ...prev,
           contactName: prev.contactName || user.displayName || user.email.split('@')[0] || '',
           contactPhone: prev.contactPhone || '',
@@ -245,7 +301,7 @@ function OrderWizardContent({ salesMode = false }) {
       }
     });
     return () => unsubscribe();
-  }, []);
+  }, [isManualLink]);
 
   // Handlers untuk Pemilik Acara dinamis
   const handleHostChange = (index, value) => {
@@ -418,7 +474,9 @@ function OrderWizardContent({ salesMode = false }) {
   // Navigasi Navbar Khusus
   const handleBack = () => {
     if (currentStage === 1) {
-      router.push(salesMode ? homePath : '/katalog');
+      if (!isManualLink) {
+        router.push(salesMode ? homePath : '/katalog');
+      }
     } else {
       goToStage(currentStage - 1);
     }
@@ -426,23 +484,31 @@ function OrderWizardContent({ salesMode = false }) {
 
   const validateStage = (stage) => {
     if (stage === 1) {
+      if (!showBill) {
+        if (!formData.contactName?.trim()) return 'Kontak: Nama Lengkap pemesan wajib diisi.';
+        if (!formData.contactPhone?.trim()) return 'Kontak: Nomor WhatsApp pemesan wajib diisi.';
+      }
       if (!formData.eventName?.trim()) return 'Esensial: Nama Acara wajib diisi.';
       if (!formData.eventType?.trim()) return 'Esensial: Jenis Acara wajib diisi.';
-      if (eventHosts.length === 0 || eventHosts.some(h => !h?.trim())) return 'Esensial: Nama Pemilik Acara wajib diisi.';
+      if (eventHosts.length === 0 || eventHosts.some((h) => !h?.trim())) return 'Esensial: Nama Pemilik Acara wajib diisi.';
       if (!formData.guestGreetingFormat?.trim()) return 'Esensial: Format Kepada Yth wajib diisi.';
       if (!formData.quotesMessage?.trim()) return 'Esensial: Kutipan Pembuka wajib diisi.';
       if (!formData.eventDate?.trim()) return 'Esensial: Tanggal Acara wajib diisi.';
       if (!formData.eventVenue?.trim()) return 'Esensial: Tempat Acara wajib diisi.';
       if (!formData.eventAddress?.trim()) return 'Esensial: Alamat Acara wajib diisi.';
       if (!formData.eventMapsUrl?.trim()) return 'Esensial: Link Google Maps wajib diisi.';
-      
+
       // Musik
       if (musicMode === 'link' && !musicData.linkUrl?.trim()) return 'Esensial: Link Musik wajib diisi.';
-      if (musicMode === 'manual' && (!musicData.manualArtist?.trim() || !musicData.manualTitle?.trim())) return 'Esensial: Artis dan Judul Lagu Musik wajib diisi.';
-      
+      if (musicMode === 'manual' && (!musicData.manualArtist?.trim() || !musicData.manualTitle?.trim())) {
+        return 'Esensial: Artis dan Judul Lagu Musik wajib diisi.';
+      }
+
       // Video
-      if (isVideoEnabled && !formData.videoUrl?.trim() && !uploadedPhotos.videoTeaserUrl?.trim()) return 'Esensial: Tautan Video wajib diisi.';
-      
+      if (isVideoEnabled && !formData.videoUrl?.trim() && !uploadedPhotos.videoTeaserUrl?.trim()) {
+        return 'Esensial: Tautan Video wajib diisi.';
+      }
+
       return null;
     }
     if (stage === 2) {
@@ -450,8 +516,12 @@ function OrderWizardContent({ salesMode = false }) {
       if (additionalFeatures.liveStreaming && !formData.liveStreamingUrl?.trim()) return 'Tambahan: Link Live Streaming wajib diisi.';
       if (additionalFeatures.gallery && clientPhotos.length === 0) return 'Tambahan: Minimal 1 foto wajib diunggah untuk Galeri.';
       if (additionalFeatures.gift) {
-        if (!formData.bankName?.trim() && !formData.giftPhysicalAddress?.trim()) return 'Tambahan: Data Rekening atau Alamat Fisik wajib diisi untuk Amplop Digital.';
-        if (formData.bankName?.trim() && (!formData.accountNumber?.trim() || !formData.accountHolder?.trim())) return 'Tambahan: Nomor Rekening dan Nama Pemilik Rekening wajib diisi.';
+        if (!formData.bankName?.trim() && !formData.giftPhysicalAddress?.trim()) {
+          return 'Tambahan: Data Rekening atau Alamat Fisik wajib diisi untuk Amplop Digital.';
+        }
+        if (formData.bankName?.trim() && (!formData.accountNumber?.trim() || !formData.accountHolder?.trim())) {
+          return 'Tambahan: Nomor Rekening dan Nama Pemilik Rekening wajib diisi.';
+        }
       }
       if (additionalFeatures.menuSelection) {
         if (formData.menuMakananEnabled && !formData.menuMakananOptions?.trim()) return 'Tambahan: Pilihan Menu Makanan wajib diisi.';
@@ -461,7 +531,7 @@ function OrderWizardContent({ salesMode = false }) {
       if (additionalFeatures.customDomain && !formData.customDomainName?.trim()) return 'Tambahan: Nama Custom Domain wajib diisi.';
       return null;
     }
-    if (stage === 3) {
+    if (stage === 3 && showBill) {
       if (!formData.contactName?.trim()) return 'Pembayaran: Nama Kontak wajib diisi.';
       if (!formData.contactPhone?.trim()) return 'Pembayaran: Nomor Telepon / WhatsApp wajib diisi.';
       return null;
@@ -475,168 +545,57 @@ function OrderWizardContent({ salesMode = false }) {
       alert(errorMsg);
       return;
     }
-    if (currentStage < 3) {
+    if (currentStage < maxStage) {
       goToStage(currentStage + 1);
     }
   };
 
-  const handleSaveDraft = async () => {
-    try {
-      const draftPayload = {
-        id: orderId || undefined,
-        formData,
-        eventHosts,
-        selectedEventTag,
-        eventHour,
-        eventMinute,
-        eventTimezone,
-        isUntilDone,
-        eventEndHour,
-        eventEndMinute,
-        musicMode,
-        musicData,
-        dresscodeColors,
-        uploadedPhotos,
-        additionalFeatures,
+  const baseThemePrice =
+    isManualLink && typeof manualOrder?.customPrice === 'number'
+      ? manualOrder.customPrice
+      : selectedTheme?.basePrice ?? 127000;
 
-        paymentMethod,
-        currentStage,
-        savedAt: new Date().toISOString(),
-      };
-      localStorage.setItem(DRAFT_KEY, JSON.stringify(draftPayload));
-      
-      // Save to database
-      if (true) { // Always save to DB even if theme is not selected
-        await saveDraft(selectedTheme?.id || 'unknown', selectedTheme?.name || 'Unknown Theme', draftPayload);
-      }
-
-      setIsSavedNotification(true);
-      setTimeout(() => setIsSavedNotification(false), 2500);
-    } catch (err) {
-      console.error('Error saving draft:', err);
-    }
-  };
-
-  const baseThemePrice = selectedTheme?.basePrice || 99000;
-  
   const activePlan = {
     id: 'base',
-    name: 'Harga Dasar Tema',
+    name: isManualLink ? `Harga ${getChannelMeta(manualOrder?.channel).label}` : 'Harga Dasar Tema',
     price: baseThemePrice,
   };
 
-  // Rincian Biaya Fitur Tambahan (Add-ons)
-  const additionalCostDetails = useMemo(() => {
-    const items = [];
-    if (isCountdownEnabled && additionalFeatures.countdownTimer) {
-      items.push({
-        key: 'countdownTimer',
-        label: 'Countdown Timer',
-        price: 0,
-        formattedPrice: 'Rp 0',
-      });
-    }
-    if (isDressCodeEnabled && additionalFeatures.dressCode) {
-      items.push({
-        key: 'dressCode',
-        label: 'Dress Code',
-        price: 0,
-        formattedPrice: 'Rp 0',
-      });
-    }
-    if (isGalleryEnabled && additionalFeatures.gallery) {
-      const totalPhotos = uploadedPhotos.gallery?.length || 0;
-      const extraPhotos = Math.max(0, totalPhotos - 6);
-      const galleryCost = extraPhotos * 5000;
-      items.push({
-        key: 'gallery',
-        label:
-          extraPhotos > 0
-            ? `Gallery (${totalPhotos} foto: 6 gratis + ${extraPhotos} ekstra)`
-            : `Gallery (${totalPhotos} foto)`,
-        price: galleryCost,
-        formattedPrice:
-          galleryCost > 0
-            ? `Rp ${galleryCost.toLocaleString('id-ID')}`
-            : 'Rp 0',
-      });
-    }
-    if (isAmplopDigitalEnabled && additionalFeatures.gift) {
-      items.push({
-        key: 'gift',
-        label: 'Amplop Digital',
-        price: 10000,
-        formattedPrice: 'Rp 10.000',
-      });
-    }
-    if (isMenuSelectionEnabled && additionalFeatures.menuSelection) {
-      const activeCats = [
-        formData.menuMakananEnabled && 'Makanan',
-        formData.menuMinumanEnabled && 'Minuman',
-        formData.menuBeverageEnabled && 'Beverage',
-      ].filter(Boolean);
-      items.push({
-        key: 'menuSelection',
-        label:
-          activeCats.length > 0
-            ? `Menu Selection (${activeCats.join(', ')})`
-            : 'Menu Selection',
-        price: 10000,
-        formattedPrice: 'Rp 10.000',
-      });
-    }
-    if (isLiveStreamingEnabled && additionalFeatures.liveStreaming) {
-      items.push({
-        key: 'liveStreaming',
-        label: 'Live Streaming',
-        price: 10000,
-        formattedPrice: 'Rp 10.000',
-      });
-    }
-    if (isQrCheckinEnabled && additionalFeatures.qrCheckin) {
-      items.push({
-        key: 'qrCheckin',
-        label: 'QR Code Check-in',
-        price: 100000,
-        formattedPrice: 'Rp 100.000',
-      });
-    }
-    if (isCustomDomainEnabled && additionalFeatures.customDomain) {
-      items.push({
-        key: 'customDomain',
-        label: 'Custom Domain .com',
-        price: 300000,
-        formattedPrice: 'Rp 300.000',
-      });
-    }
-    return items;
+  // Rincian Biaya Fitur Tambahan (single source of truth in pricingEngine.js)
+  const { items: additionalCostDetails, total: totalAdditionalCost } = useMemo(() => {
+    if (!showBill) return { items: [], total: 0 };
+
+    const activeMenuCats = [
+      formData.menuMakananEnabled && 'Makanan',
+      formData.menuMinumanEnabled && 'Minuman',
+      formData.menuBeverageEnabled && 'Beverage',
+    ].filter(Boolean);
+
+    return computeAddonBreakdown(enabledFlags, additionalFeatures, {
+      photoCount: clientPhotos.length,
+      menuCategories: activeMenuCats,
+    });
   }, [
+    showBill,
+    enabledFlags,
     additionalFeatures,
-    uploadedPhotos.gallery,
+    clientPhotos.length,
     formData.menuMakananEnabled,
     formData.menuMinumanEnabled,
     formData.menuBeverageEnabled,
-    isCountdownEnabled,
-    isDressCodeEnabled,
-    isGalleryEnabled,
-    isAmplopDigitalEnabled,
-    isMenuSelectionEnabled,
-    isLiveStreamingEnabled,
-    isQrCheckinEnabled,
-    isCustomDomainEnabled
   ]);
 
-  const totalAdditionalCost = useMemo(() => {
-    return additionalCostDetails.reduce((sum, item) => sum + item.price, 0);
-  }, [additionalCostDetails]);
-
   const pricing = useMemo(() => {
-    return calculateOrderPricing(activePlan?.price || 0, totalAdditionalCost, appliedPromo, paymentMethod);
-  }, [activePlan?.price, totalAdditionalCost, appliedPromo, paymentMethod]);
+    return calculateOrderPricing(
+      activePlan.price,
+      totalAdditionalCost,
+      showBill ? appliedPromo : null,
+      paymentMethod,
+      { skipServiceFee: !showBill }
+    );
+  }, [activePlan.price, totalAdditionalCost, appliedPromo, paymentMethod, showBill]);
 
-  const totalPaymentAmount = pricing.subtotal;
   const appliedDiscountAmount = pricing.discountAmount;
-  const finalPaymentAmount = pricing.grandTotal;
 
   const buildOrderPayload = (status) => {
       const payloadId = orderId || `ORD-DA-${Date.now().toString().slice(-6)}`;
@@ -707,7 +666,7 @@ function OrderWizardContent({ salesMode = false }) {
                 },
                 gallery: {
                   active: additionalFeatures.gallery,
-                  photosCount: uploadedPhotos.gallery.length,
+                  photosCount: clientPhotos.length,
                   videoTeaserUrl: formData.videoUrl || uploadedPhotos.videoTeaserUrl,
                 },
                 menuSelection: {
@@ -744,6 +703,10 @@ function OrderWizardContent({ salesMode = false }) {
                 qrCheckin: {
                   active: additionalFeatures.qrCheckin,
                   enabled: additionalFeatures.qrCheckin,
+                },
+                customDomain: {
+                  active: additionalFeatures.customDomain,
+                  domainName: formData.customDomainName || '',
                 },
                 enableVideo: !!(formData.videoUrl || uploadedPhotos.videoTeaserUrl),
                 videoUrl: formData.videoUrl || uploadedPhotos.videoTeaserUrl,
@@ -817,45 +780,54 @@ function OrderWizardContent({ salesMode = false }) {
     };
 
   
+  // Shared Cloudinary photo uploader (replaces duplicated loops in exit-save and submit)
+  const uploadClientPhotos = async (targetOrderId, notifyErrors = false) => {
+    const uploadedUrls = [];
+    if (clientPhotos.length === 0) return uploadedUrls;
+
+    const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || 'YOUR_CLOUD_NAME';
+
+    for (const photo of clientPhotos) {
+      const uploadForm = new FormData();
+      uploadForm.append('file', photo.file);
+      uploadForm.append('upload_preset', 'dearadore_preset');
+      uploadForm.append('folder', `Client/${targetOrderId}`);
+
+      try {
+        const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
+          method: 'POST',
+          body: uploadForm,
+        });
+        const data = await res.json();
+        if (res.ok && data.secure_url) {
+          uploadedUrls.push({
+            url: data.secure_url,
+            isMain: photo.isMain,
+            fileName: photo.fileName,
+          });
+        } else if (notifyErrors) {
+          console.error('Cloudinary error response:', data);
+          alert(`Gagal mengunggah gambar ${photo.fileName}:\n${data.error?.message || 'Unknown error'}`);
+        }
+      } catch (error) {
+        console.error('Gagal koneksi ke Cloudinary:', error);
+        if (notifyErrors) {
+          alert(`Gagal koneksi ke server saat mengunggah ${photo.fileName}`);
+        }
+      }
+    }
+
+    return uploadedUrls;
+  };
+
   const handleExitSave = async () => {
     setIsProcessingPayment(true);
     try {
-      const orderPayload = buildOrderPayload('ditunda');
-      const uploadedUrls = [];
-
-      // 1. Upload photos to Cloudinary (jika ada)
-      if (clientPhotos.length > 0) {
-        for (const photo of clientPhotos) {
-          const formData = new FormData();
-          formData.append('file', photo.file);
-          formData.append('upload_preset', 'dearadore_preset'); // Pastikan preset ini aktif di Cloudinary
-          formData.append('folder', `Client/${orderPayload.id}`); // Folder dinamis sesuai Order ID
-
-          try {
-            const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || 'YOUR_CLOUD_NAME';
-            const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
-              method: 'POST',
-              body: formData,
-            });
-            const data = await res.json();
-            if (res.ok && data.secure_url) {
-              uploadedUrls.push({
-                url: data.secure_url,
-                isMain: photo.isMain,
-                fileName: photo.fileName
-              });
-            }
-          } catch (error) {
-            console.error("Gagal koneksi ke Cloudinary:", error);
-          }
-        }
-      }
-
-      orderPayload.clientPhotos = uploadedUrls;
-
+      const orderPayload = buildOrderPayload('draft');
+      orderPayload.clientPhotos = await uploadClientPhotos(orderPayload.id, false);
 
       const result = await createOrder(orderPayload);
-      
+
       if (result.success) {
         localStorage.removeItem(DRAFT_KEY);
         router.push(homePath);
@@ -884,10 +856,10 @@ function OrderWizardContent({ salesMode = false }) {
         } catch (e) {}
       }
 
-      if (targetId) {
+      if (targetId && !isManualLink) {
         await deleteOrder(targetId);
       }
-      if (selectedTheme?.id) {
+      if (selectedTheme?.id && !isManualLink) {
         await deleteDraft(selectedTheme.id);
       }
       localStorage.removeItem(DRAFT_KEY);
@@ -904,72 +876,27 @@ function OrderWizardContent({ salesMode = false }) {
   };
 
   const handleExecutePayment = async () => {
-    const errorStage1 = validateStage(1);
-    if (errorStage1) {
-      alert(errorStage1);
-      goToStage(1);
-      return;
-    }
-    const errorStage2 = validateStage(2);
-    if (errorStage2) {
-      alert(errorStage2);
-      goToStage(2);
-      return;
-    }
-    const errorStage3 = validateStage(3);
-    if (errorStage3) {
-      alert(errorStage3);
-      goToStage(3);
-      return;
+    for (let s = 1; s <= maxStage; s++) {
+      const err = validateStage(s);
+      if (err) {
+        alert(err);
+        goToStage(s);
+        return;
+      }
     }
     setIsProcessingPayment(true);
 
     try {
-      const orderPayload = buildOrderPayload('diproses');
-      const uploadedUrls = [];
+      const orderPayload = buildOrderPayload('processing');
+      orderPayload.clientPhotos = await uploadClientPhotos(orderPayload.id, true);
 
-      // 1. Upload photos to Cloudinary (jika ada)
-      if (clientPhotos.length > 0) {
-        for (const photo of clientPhotos) {
-          const formData = new FormData();
-          formData.append('file', photo.file);
-          formData.append('upload_preset', 'dearadore_preset'); // Pastikan preset ini aktif di Cloudinary
-          formData.append('folder', `Client/${orderPayload.id}`); // Folder dinamis sesuai Order ID
+      const result = isManualLink
+        ? await submitManualOrderForm(manualOrderId, manualOrderToken, orderPayload)
+        : await createOrder(orderPayload);
 
-          try {
-            // Ganti 'YOUR_CLOUD_NAME' dengan cloud name Anda
-            const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || 'YOUR_CLOUD_NAME';
-            const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
-              method: 'POST',
-              body: formData,
-            });
-            const data = await res.json();
-            if (res.ok && data.secure_url) {
-              uploadedUrls.push({
-                url: data.secure_url,
-                isMain: photo.isMain,
-                fileName: photo.fileName
-              });
-            } else {
-              console.error("Cloudinary error response:", data);
-              alert(`Gagal mengunggah gambar ${photo.fileName}:\n${data.error?.message || 'Unknown error'}`);
-            }
-          } catch (error) {
-            console.error("Gagal koneksi ke Cloudinary:", error);
-            alert(`Gagal koneksi ke server saat mengunggah ${photo.fileName}`);
-          }
-        }
-      }
-
-      orderPayload.clientPhotos = uploadedUrls;
-
-
-      const result = await createOrder(orderPayload);
-      
       if (result.success) {
-        // Bersihkan draf setelah berhasil order
         localStorage.removeItem(DRAFT_KEY);
-        setOrderSuccessData(orderPayload);
+        setOrderSuccessData(result.summary || orderPayload);
         goToStage(4);
       } else {
         alert('Gagal membuat pesanan: ' + result.error);
@@ -983,7 +910,56 @@ function OrderWizardContent({ salesMode = false }) {
   };
 
   if (dbLoading) {
-    return <div style={{ display: 'flex', justifyContent: 'center', marginTop: '5rem' }}>Memuat Konfigurasi Pesanan...</div>;
+    return <div style={{ display: 'flex', justifyContent: 'center', marginTop: '5rem', color: '#6B7280', fontSize: '0.9rem' }}>Memuat Konfigurasi Pesanan...</div>;
+  }
+
+  if (manualLinkError) {
+    return (
+      <div style={{ maxWidth: '520px', margin: '4rem auto', padding: '0 1rem' }}>
+        <div style={{ background: '#FFFFFF', border: '1px solid #FECACA', borderRadius: '16px', padding: '2rem', textAlign: 'center' }}>
+          <h2 style={{ fontSize: '1.2rem', fontWeight: 700, color: '#991B1B', margin: '0 0 0.5rem' }}>
+            Tautan Formulir Tidak Valid
+          </h2>
+          <p style={{ fontSize: '0.875rem', color: '#6B7280', margin: '0 0 1.25rem', lineHeight: 1.5 }}>
+            {manualLinkError} Hubungi admin Dear Adore untuk meminta tautan pesanan yang aktif.
+          </p>
+          <Link
+            href="/katalog"
+            style={{ display: 'inline-block', padding: '0.65rem 1.25rem', background: '#111827', color: '#FFFFFF', borderRadius: '8px', textDecoration: 'none', fontSize: '0.85rem', fontWeight: 600 }}
+          >
+            Lihat Katalog
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (isManualLink && manualOrder?.alreadySubmitted && currentStage !== 4) {
+    const channelMeta = getChannelMeta(manualOrder.channel);
+    return (
+      <div style={{ maxWidth: '520px', margin: '4rem auto', padding: '0 1rem' }}>
+        <div style={{ background: '#FFFFFF', border: '1px solid #E5E7EB', borderRadius: '16px', padding: '2.25rem 1.5rem', textAlign: 'center' }}>
+          <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: '#10B981', color: '#FFFFFF', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 1rem' }}>
+            <Check size={24} />
+          </div>
+          <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#111827', margin: '0 0 0.5rem' }}>
+            Data Undangan Sudah Diterima
+          </h2>
+          <p style={{ fontSize: '0.875rem', color: '#6B7280', margin: '0 0 1.25rem', lineHeight: 1.5 }}>
+            Pesanan <strong>{manualOrder.id}</strong> ({manualOrder.theme?.name}) dari <strong>{channelMeta.label}</strong> sudah dikirim dan sedang dalam penanganan tim kami.
+          </p>
+          <p style={{ fontSize: '0.8rem', color: '#6B7280', margin: '0 0 1.5rem' }}>
+            Jika ada revisi data, silakan hubungi admin kami langsung melalui WhatsApp atau platform tempat Anda memesan.
+          </p>
+          <Link
+            href="/katalog"
+            style={{ display: 'inline-block', padding: '0.65rem 1.25rem', background: '#111827', color: '#FFFFFF', borderRadius: '8px', textDecoration: 'none', fontSize: '0.85rem', fontWeight: 600 }}
+          >
+            Lihat Katalog Dear Adore
+          </Link>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -1013,38 +989,66 @@ function OrderWizardContent({ salesMode = false }) {
       )}
 
       {/* HEADER ROW WITH EXIT BUTTON */}
-      {currentStage <= 3 && (
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
-          <h1 style={{ fontSize: '1.25rem', fontWeight: '600', color: '#111827', margin: 0 }}>Buat Undangan</h1>
-          <button
-            type="button"
-            onClick={() => setShowExitModal(true)}
-            title="Keluar"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: '36px',
-              height: '36px',
-              borderRadius: '50%',
-              border: '1px solid #E5E7EB',
-              background: '#FFFFFF',
-              color: '#4B5563',
-              cursor: 'pointer',
-              transition: '0.2s'
-            }}
-          >
-            <X size={18} />
-          </button>
+      {currentStage <= maxStage && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem', gap: '0.75rem' }}>
+          <div>
+            <h1 style={{ fontSize: '1.25rem', fontWeight: '600', color: '#111827', margin: 0 }}>
+              {isManualLink ? 'Formulir Data Undangan' : 'Buat Undangan'}
+            </h1>
+            {isManualLink && manualOrder && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.35rem' }}>
+                <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#6B7280' }}>{manualOrder.id}</span>
+                <span
+                  style={{
+                    fontSize: '0.7rem',
+                    fontWeight: 600,
+                    padding: '0.15rem 0.5rem',
+                    borderRadius: '9999px',
+                    background: getChannelMeta(manualOrder.channel).bg,
+                    color: getChannelMeta(manualOrder.channel).color,
+                  }}
+                >
+                  {getChannelMeta(manualOrder.channel).label}
+                </span>
+                {!showBill && (
+                  <span style={{ fontSize: '0.7rem', fontWeight: 600, padding: '0.15rem 0.5rem', borderRadius: '9999px', background: '#ECFDF5', color: '#059669' }}>
+                    Lunas
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+          {!isManualLink && (
+            <button
+              type="button"
+              onClick={() => setShowExitModal(true)}
+              title="Keluar"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                width: '36px',
+                height: '36px',
+                borderRadius: '50%',
+                border: '1px solid #E5E7EB',
+                background: '#FFFFFF',
+                color: '#4B5563',
+                cursor: 'pointer',
+                transition: '0.2s',
+              }}
+            >
+              <X size={18} />
+            </button>
+          )}
         </div>
       )}
 
       {/* STEPPER */}
-      {currentStage <= 3 && (
+      {currentStage <= maxStage && (
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(3, 1fr)',
+            gridTemplateColumns: `repeat(${maxStage}, 1fr)`,
             gap: '0.5rem',
             background: '#FFFFFF',
             border: '1px solid #E5E7EB',
@@ -1053,11 +1057,17 @@ function OrderWizardContent({ salesMode = false }) {
             marginBottom: '1.5rem',
           }}
         >
-          {[
-            { step: 1, title: 'Esensial' },
-            { step: 2, title: 'Tambahan' },
-            { step: 3, title: 'Bayar' },
-          ].map((item) => (
+          {(showBill
+            ? [
+                { step: 1, title: 'Esensial' },
+                { step: 2, title: 'Tambahan' },
+                { step: 3, title: 'Bayar' },
+              ]
+            : [
+                { step: 1, title: 'Esensial' },
+                { step: 2, title: 'Tambahan' },
+              ]
+          ).map((item) => (
             <button
               key={item.step}
               type="button"
@@ -1111,7 +1121,7 @@ function OrderWizardContent({ salesMode = false }) {
       )}
 
       {/* SELECTED THEME */}
-      {currentStage <= 3 && (
+      {currentStage <= maxStage && (
         <div
           style={{
             display: 'flex',
@@ -1126,12 +1136,18 @@ function OrderWizardContent({ salesMode = false }) {
           }}
         >
           <div>
-            <span style={{ color: '#6B7280', fontSize: '0.75rem', display: 'block' }}>Tema Terpilih</span>
+            <span style={{ color: '#6B7280', fontSize: '0.75rem', display: 'block' }}>
+              {isManualLink ? 'Tema Pesanan Anda' : 'Tema Terpilih'}
+            </span>
             <strong style={{ color: '#111827' }}>
               {selectedTheme?.name || selectedTheme?.title || 'Undangan Studio'}
             </strong>
           </div>
-          {salesMode ? (
+          {isManualLink ? (
+            <span style={{ fontSize: '0.72rem', fontWeight: 600, color: '#374151', background: '#F3F4F6', padding: '0.25rem 0.6rem', borderRadius: '6px' }}>
+              {selectedTheme?.category || 'Custom'}
+            </span>
+          ) : salesMode ? (
             <button
               type="button"
               onClick={() => setShowThemeSearchModal(true)}
@@ -1174,6 +1190,67 @@ function OrderWizardContent({ salesMode = false }) {
          ======================================================== */}
       {currentStage === 1 && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+          {/* Informasi Kontak Pemesan (ditampilkan di Stage 1 saat Slide 3 Tagihan dimatikan) */}
+          {!showBill && (
+            <div
+              style={{
+                background: '#FFFFFF',
+                border: '1px solid #E5E7EB',
+                borderRadius: '12px',
+                padding: '1.25rem',
+                marginBottom: '1rem',
+              }}
+            >
+              <h3 style={{ margin: '0 0 0.85rem', fontSize: '1rem', fontWeight: 700, color: '#111827' }}>
+                Kontak Pemesan
+              </h3>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#374151', marginBottom: '0.3rem' }}>
+                    Nama Lengkap *
+                  </label>
+                  <input
+                    type="text"
+                    name="contactName"
+                    value={formData.contactName}
+                    onChange={handleInputChange}
+                    placeholder="Nama pemesan..."
+                    style={{
+                      width: '100%',
+                      padding: '0.65rem 0.85rem',
+                      border: '1px solid #D1D5DB',
+                      borderRadius: '8px',
+                      fontSize: '0.85rem',
+                      outline: 'none',
+                      background: '#FAFAFA',
+                    }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#374151', marginBottom: '0.3rem' }}>
+                    Nomor WhatsApp *
+                  </label>
+                  <input
+                    type="text"
+                    name="contactPhone"
+                    value={formData.contactPhone}
+                    onChange={handleInputChange}
+                    placeholder="Contoh: 081234567890"
+                    style={{
+                      width: '100%',
+                      padding: '0.65rem 0.85rem',
+                      border: '1px solid #D1D5DB',
+                      borderRadius: '8px',
+                      fontSize: '0.85rem',
+                      outline: 'none',
+                      background: '#FAFAFA',
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* 1. Acara */}
           <div
             style={{
@@ -2031,9 +2108,11 @@ function OrderWizardContent({ salesMode = false }) {
                   />
                   <span>Countdown Timer</span>
                 </div>
-                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#059669', background: '#ECFDF5', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
-                  Rp 0
-                </span>
+                {showBill && (
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#059669', background: '#ECFDF5', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
+                    Rp 0
+                  </span>
+                )}
               </label>
 
               {additionalFeatures.countdownTimer && (
@@ -2114,9 +2193,11 @@ function OrderWizardContent({ salesMode = false }) {
                   />
                   <span>Dress Code</span>
                 </div>
-                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#059669', background: '#ECFDF5', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
-                  Rp 0
-                </span>
+                {showBill && (
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#059669', background: '#ECFDF5', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
+                    Rp 0
+                  </span>
+                )}
               </label>
 
               {additionalFeatures.dressCode && (
@@ -2237,32 +2318,36 @@ function OrderWizardContent({ salesMode = false }) {
                   />
                   <span>Gallery</span>
                 </div>
-                <span
-                  style={{
-                    fontSize: '0.75rem',
-                    fontWeight: 600,
-                    color: (uploadedPhotos.gallery?.length || 0) > 6 ? '#111827' : '#059669',
-                    background: (uploadedPhotos.gallery?.length || 0) > 6 ? '#F3F4F6' : '#ECFDF5',
-                    padding: '0.2rem 0.55rem',
-                    borderRadius: '4px',
-                  }}
-                >
-                  {(uploadedPhotos.gallery?.length || 0) > 6
-                    ? `+Rp ${(((uploadedPhotos.gallery?.length || 0) - 6) * 5000).toLocaleString('id-ID')}`
-                    : 'Rp 0 (Maks. 6)'}
-                </span>
+                {showBill && (
+                  <span
+                    style={{
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      color: clientPhotos.length > ADDON_PRICES.galleryFreePhotos ? '#111827' : '#059669',
+                      background: clientPhotos.length > ADDON_PRICES.galleryFreePhotos ? '#F3F4F6' : '#ECFDF5',
+                      padding: '0.2rem 0.55rem',
+                      borderRadius: '4px',
+                    }}
+                  >
+                    {clientPhotos.length > ADDON_PRICES.galleryFreePhotos
+                      ? `+Rp ${((clientPhotos.length - ADDON_PRICES.galleryFreePhotos) * ADDON_PRICES.galleryExtraPhoto).toLocaleString('id-ID')}`
+                      : `Rp 0 (Maks. ${ADDON_PRICES.galleryFreePhotos})`}
+                  </span>
+                )}
               </label>
 
               {additionalFeatures.gallery && (
                 <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #F3F4F6' }}>
-                  <div style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.65rem', lineHeight: 1.4 }}>
-                    Gratis hingga 6 foto. Jika lebih dari 6 foto, dikenakan biaya tambahan Rp 5.000 / foto.
-                    {clientPhotos.length > 6 && (
-                      <span style={{ display: 'block', color: '#B45309', fontWeight: 600, marginTop: '0.25rem' }}>
-                        {clientPhotos.length} foto ({6} gratis + {clientPhotos.length - 6} foto tambahan = +Rp {(((clientPhotos.length - 6) * 5000)).toLocaleString('id-ID')})
-                      </span>
-                    )}
-                  </div>
+                  {showBill && (
+                    <div style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.65rem', lineHeight: 1.4 }}>
+                      Gratis hingga {ADDON_PRICES.galleryFreePhotos} foto. Jika lebih dari {ADDON_PRICES.galleryFreePhotos} foto, dikenakan biaya tambahan Rp {ADDON_PRICES.galleryExtraPhoto.toLocaleString('id-ID')} / foto.
+                      {clientPhotos.length > ADDON_PRICES.galleryFreePhotos && (
+                        <span style={{ display: 'block', color: '#B45309', fontWeight: 600, marginTop: '0.25rem' }}>
+                          {clientPhotos.length} foto ({ADDON_PRICES.galleryFreePhotos} gratis + {clientPhotos.length - ADDON_PRICES.galleryFreePhotos} foto tambahan = +Rp {((clientPhotos.length - ADDON_PRICES.galleryFreePhotos) * ADDON_PRICES.galleryExtraPhoto).toLocaleString('id-ID')})
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <label
                     style={{
                       width: '100%',
@@ -2380,9 +2465,11 @@ function OrderWizardContent({ salesMode = false }) {
                   />
                   <span>Amplop Digital</span>
                 </div>
-                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
-                  +Rp 10.000
-                </span>
+                {showBill && (
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
+                    +Rp 10.000
+                  </span>
+                )}
               </label>
 
               {additionalFeatures.gift && (
@@ -2516,9 +2603,11 @@ function OrderWizardContent({ salesMode = false }) {
                   />
                   <span>Menu Selection</span>
                 </div>
-                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
-                  +Rp 10.000
-                </span>
+                {showBill && (
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
+                    +Rp 10.000
+                  </span>
+                )}
               </label>
 
               {additionalFeatures.menuSelection && (
@@ -2751,9 +2840,11 @@ function OrderWizardContent({ salesMode = false }) {
                   />
                   <span>Live Streaming</span>
                 </div>
-                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
-                  +Rp 10.000
-                </span>
+                {showBill && (
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
+                    +Rp 10.000
+                  </span>
+                )}
               </label>
 
               {additionalFeatures.liveStreaming && (
@@ -2839,9 +2930,11 @@ function OrderWizardContent({ salesMode = false }) {
                   />
                   <span>QR Code Check-in</span>
                 </div>
-                <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
-                  +Rp 100.000
-                </span>
+                {showBill && (
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
+                    +Rp 100.000
+                  </span>
+                )}
               </label>
 
               {additionalFeatures.qrCheckin && (
@@ -2885,9 +2978,11 @@ function OrderWizardContent({ salesMode = false }) {
                     />
                     <span>Custom Domain .com</span>
                   </div>
-                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
-                    +Rp 300.000
-                  </span>
+                  {showBill && (
+                    <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
+                      +Rp 300.000
+                    </span>
+                  )}
                 </label>
 
                 {additionalFeatures.customDomain && (
@@ -2921,7 +3016,7 @@ function OrderWizardContent({ salesMode = false }) {
       {/* ========================================================
           STAGE 3: RINGKASAN & PEMBAYARAN
          ======================================================== */}
-      {currentStage === 3 && (
+      {showBill && currentStage === 3 && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
 
 
@@ -3048,7 +3143,11 @@ function OrderWizardContent({ salesMode = false }) {
 
                 {/* Harga Paket */}
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
-                  <span style={{ color: '#4B5563' }}>Paket {selectedTheme?.tier || 'Basic'} (Tema: {selectedTheme?.name || activePlan.name})</span>
+                  <span style={{ color: '#4B5563' }}>
+                    {isManualLink
+                      ? `Paket ${selectedTheme?.category || 'Custom'} (${selectedTheme?.name} • ${getChannelMeta(manualOrder?.channel).label})`
+                      : `Paket ${selectedTheme?.category || 'Basic'} (Tema: ${selectedTheme?.name || activePlan.name})`}
+                  </span>
                   <span style={{ fontWeight: 600, color: '#111827' }}>
                     Rp {pricing.basePrice.toLocaleString('id-ID')}
                   </span>
@@ -3057,7 +3156,7 @@ function OrderWizardContent({ salesMode = false }) {
                 {/* Promo Code Info in Summary */}
                 {appliedPromo && (
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', color: '#059669', fontWeight: 600 }}>
-                    <span>Diskon Promo Referral (20%)</span>
+                    <span>{formatPromoLabel(appliedPromo)}</span>
                     <span>-Rp {pricing.discountAmount.toLocaleString('id-ID')}</span>
                   </div>
                 )}
@@ -3233,9 +3332,9 @@ function OrderWizardContent({ salesMode = false }) {
 
       {/* ========================================================
           NAVBAR KHUSUS FORM BUAT PESANAN
-          (Kembali) (Simpan) (Lanjut / Konfirmasi)
+          (Kembali) (Lanjut / Kirim / Konfirmasi)
          ======================================================== */}
-      {currentStage <= 3 && (
+      {currentStage <= maxStage && (
         <div
           style={{
             position: 'fixed',
@@ -3255,35 +3354,36 @@ function OrderWizardContent({ salesMode = false }) {
             padding: '0.45rem 0.65rem',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'space-between',
+            justifyContent: isManualLink && currentStage === 1 ? 'flex-end' : 'space-between',
             gap: '0.5rem',
           }}
         >
           {/* Tombol KEMBALI */}
-          <button
-            type="button"
-            onClick={handleBack}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.35rem',
-              padding: '0.55rem 1.1rem',
-              borderRadius: '9999px',
-              border: '1px solid #E5E7EB',
-              background: '#FFFFFF',
-              color: '#374151',
-              fontSize: '0.85rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
-          >
-            <ChevronLeft size={15} />
-            <span>Kembali</span>
-          </button>
+          {!(isManualLink && currentStage === 1) && (
+            <button
+              type="button"
+              onClick={handleBack}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.35rem',
+                padding: '0.55rem 1.1rem',
+                borderRadius: '9999px',
+                border: '1px solid #E5E7EB',
+                background: '#FFFFFF',
+                color: '#374151',
+                fontSize: '0.85rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              <ChevronLeft size={15} />
+              <span>Kembali</span>
+            </button>
+          )}
 
-
-          {/* Tombol LANJUT (Stage 1 & 2) atau KONFIRMASI (Stage 3) */}
-          {currentStage < 3 ? (
+          {/* Tombol LANJUT atau KIRIM / KONFIRMASI */}
+          {currentStage < maxStage ? (
             <button
               type="button"
               onClick={handleNext}
@@ -3324,7 +3424,13 @@ function OrderWizardContent({ salesMode = false }) {
                 opacity: isProcessingPayment ? 0.75 : 1,
               }}
             >
-              <span>{isProcessingPayment ? 'Memproses...' : 'Konfirmasi'}</span>
+              <span>
+                {isProcessingPayment
+                  ? 'Memproses...'
+                  : showBill
+                  ? 'Konfirmasi'
+                  : 'Kirim Data Undangan'}
+              </span>
             </button>
           )}
         </div>
@@ -3362,65 +3468,95 @@ function OrderWizardContent({ salesMode = false }) {
           </div>
 
           <h2 style={{ fontSize: '1.35rem', fontWeight: 700, margin: '0 0 0.5rem', color: '#111827' }}>
-            Pesanan Berhasil
+            {orderSuccessData.showBill === false ? 'Data Undangan Terkirim!' : 'Pesanan Berhasil'}
           </h2>
           <p style={{ color: '#6B7280', fontSize: '0.875rem', margin: '0 0 1.25rem' }}>
-            ID Pesanan: <strong>{orderSuccessData.id}</strong> ({orderSuccessData.essentialFeatures?.acara?.eventName || orderSuccessData.birthdayPersonName})
+            ID Pesanan: <strong>{orderSuccessData.id}</strong> ({orderSuccessData.eventName || orderSuccessData.essentialFeatures?.acara?.eventName || orderSuccessData.birthdayPersonName})
           </p>
 
-          <div style={{ background: '#F9FAFB', border: '1px solid #E5E7EB', borderRadius: '10px', padding: '0.85rem 1rem', margin: '0 auto 1.5rem', maxWidth: '380px', textAlign: 'left', fontSize: '0.825rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
-              <span style={{ color: '#6B7280' }}>Subtotal Paket:</span>
-              <span style={{ fontWeight: 500, color: '#111827' }}>
-                Rp {(orderSuccessData.packagePrice || orderSuccessData.package?.basePrice || orderSuccessData.basePrice || 0).toLocaleString('id-ID')}
-              </span>
-            </div>
-            {orderSuccessData.promoApplied && (
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem', color: '#059669' }}>
-                <span>Diskon Promo Referral (20%):</span>
-                <span style={{ fontWeight: 500 }}>
-                  -Rp {( (orderSuccessData.packagePrice || orderSuccessData.basePrice || 0) * 0.2 ).toLocaleString('id-ID')}
-                </span>
+          {orderSuccessData.showBill === false ? (
+            <div style={{ background: '#F9FAFB', border: '1px solid #E5E7EB', borderRadius: '10px', padding: '0.9rem 1rem', margin: '0 auto 1.5rem', maxWidth: '380px', textAlign: 'left', fontSize: '0.825rem', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: '#6B7280' }}>Tema:</span>
+                <strong style={{ color: '#111827' }}>{orderSuccessData.themeName || selectedTheme?.name}</strong>
               </div>
-            )}
-            {orderSuccessData.additionalFeaturesPrice > 0 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: '#6B7280' }}>Platform:</span>
+                <strong style={{ color: '#111827' }}>{getChannelMeta(orderSuccessData.channel).label}</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: '#6B7280' }}>Status Pembayaran:</span>
+                <strong style={{ color: '#059669' }}>Lunas</strong>
+              </div>
+              <p style={{ margin: '0.5rem 0 0', paddingTop: '0.5rem', borderTop: '1px solid #E5E7EB', fontSize: '0.78rem', color: '#6B7280', lineHeight: 1.5 }}>
+                Tim Dear Adore segera memproses undangan Anda. Kami akan mengirimkan tautan undangan jadi melalui WhatsApp atau platform tempat Anda memesan.
+              </p>
+            </div>
+          ) : (
+            <div style={{ background: '#F9FAFB', border: '1px solid #E5E7EB', borderRadius: '10px', padding: '0.85rem 1rem', margin: '0 auto 1.5rem', maxWidth: '380px', textAlign: 'left', fontSize: '0.825rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
-                <span style={{ color: '#6B7280' }}>Fitur Tambahan (Nett):</span>
+                <span style={{ color: '#6B7280' }}>Harga Paket:</span>
                 <span style={{ fontWeight: 500, color: '#111827' }}>
-                  +Rp {orderSuccessData.additionalFeaturesPrice.toLocaleString('id-ID')}
+                  Rp {(orderSuccessData.basePrice || orderSuccessData.packagePrice || 0).toLocaleString('id-ID')}
                 </span>
               </div>
-            )}
-            <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '0.45rem', marginTop: '0.45rem', borderTop: '1px solid #E5E7EB', fontWeight: 700, fontSize: '0.9rem' }}>
-              <span style={{ color: '#111827' }}>Total Pembayaran:</span>
-              <span style={{ color: '#111827' }}>
-                Rp {(orderSuccessData.totalPrice || orderSuccessData.package?.price || 0).toLocaleString('id-ID')}
-              </span>
+              {(orderSuccessData.discountAmount || 0) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem', color: '#059669' }}>
+                  <span>{formatPromoLabel(orderSuccessData.promoApplied) || 'Diskon Promo'}:</span>
+                  <span style={{ fontWeight: 500 }}>
+                    -Rp {orderSuccessData.discountAmount.toLocaleString('id-ID')}
+                  </span>
+                </div>
+              )}
+              {(orderSuccessData.addonPrice || orderSuccessData.additionalFeaturesPrice || 0) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
+                  <span style={{ color: '#6B7280' }}>Fitur Tambahan (Nett):</span>
+                  <span style={{ fontWeight: 500, color: '#111827' }}>
+                    +Rp {(orderSuccessData.addonPrice || orderSuccessData.additionalFeaturesPrice || 0).toLocaleString('id-ID')}
+                  </span>
+                </div>
+              )}
+              {(orderSuccessData.serviceFee || 0) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
+                  <span style={{ color: '#6B7280' }}>Biaya Layanan:</span>
+                  <span style={{ fontWeight: 500, color: '#111827' }}>
+                    +Rp {orderSuccessData.serviceFee.toLocaleString('id-ID')}
+                  </span>
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '0.45rem', marginTop: '0.45rem', borderTop: '1px solid #E5E7EB', fontWeight: 700, fontSize: '0.9rem' }}>
+                <span style={{ color: '#111827' }}>Total Pembayaran:</span>
+                <span style={{ color: '#111827' }}>
+                  Rp {(orderSuccessData.totalPrice || orderSuccessData.package?.price || 0).toLocaleString('id-ID')}
+                </span>
+              </div>
             </div>
-          </div>
+          )}
 
           <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem' }}>
-            <Link
-              href={homePath}
-              style={{
-                padding: '0.65rem 1.25rem',
-                background: '#111827',
-                color: '#FFFFFF',
-                borderRadius: '8px',
-                textDecoration: 'none',
-                fontSize: '0.85rem',
-                fontWeight: 600,
-              }}
-            >
-              Lihat di Akun
-            </Link>
+            {!isManualLink && (
+              <Link
+                href={homePath}
+                style={{
+                  padding: '0.65rem 1.25rem',
+                  background: '#111827',
+                  color: '#FFFFFF',
+                  borderRadius: '8px',
+                  textDecoration: 'none',
+                  fontSize: '0.85rem',
+                  fontWeight: 600,
+                }}
+              >
+                Lihat di Akun
+              </Link>
+            )}
             <Link
               href="/katalog"
               style={{
                 padding: '0.65rem 1.25rem',
-                background: '#FFFFFF',
-                border: '1px solid #D1D5DB',
-                color: '#374151',
+                background: isManualLink ? '#111827' : '#FFFFFF',
+                border: isManualLink ? 'none' : '1px solid #D1D5DB',
+                color: isManualLink ? '#FFFFFF' : '#374151',
                 borderRadius: '8px',
                 textDecoration: 'none',
                 fontSize: '0.85rem',

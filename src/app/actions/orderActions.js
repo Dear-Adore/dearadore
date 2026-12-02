@@ -1,10 +1,86 @@
 'use server';
 
 import { db } from '../../lib/firebase';
-import { collection, doc, getDocs, getDoc, setDoc, updateDoc, deleteDoc, query, orderBy, where } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDocs,
+  getDoc,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  query,
+  orderBy,
+  where,
+  increment,
+  arrayUnion,
+} from 'firebase/firestore';
 import { ensureUserRow, requireRole, getSessionUser } from '../../lib/auth';
-import { calculateOrderPricing } from '../../lib/pricingEngine';
+import {
+  calculateOrderPricing,
+  computeAddonBreakdown,
+  getEnabledFeatureFlags,
+} from '../../lib/pricingEngine';
+import {
+  ORDER_STATUS,
+  normalizeOrderStatus,
+  formatIndonesiaPhone,
+} from '../../lib/orderSchema';
 
+// Extract selected addon boolean flags regardless of nested ({ active: true }) or flat shape.
+function extractSelectedAddonFlags(additionalFeatures = {}) {
+  const isOn = (v) => Boolean(typeof v === 'object' && v !== null ? v.active || v.enabled : v);
+
+  return {
+    countdownTimer: isOn(additionalFeatures.countdownTimer),
+    dressCode: isOn(additionalFeatures.dressCode),
+    gallery: isOn(additionalFeatures.gallery),
+    gift: isOn(additionalFeatures.gift),
+    menuSelection: isOn(additionalFeatures.menuSelection),
+    liveStreaming: isOn(additionalFeatures.liveStreaming),
+    qrCheckin: isOn(additionalFeatures.qrCheckin),
+    customDomain: isOn(additionalFeatures.customDomain),
+  };
+}
+
+function parseIsoDate(rawDate) {
+  if (!rawDate) return new Date().toISOString();
+
+  const d = new Date(rawDate);
+  return isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
+}
+
+function generateOrderId() {
+  const ts = Date.now().toString().slice(-6);
+  const rand = crypto.randomUUID().replace(/-/g, '').slice(0, 3).toUpperCase();
+  return `ORD-DA-${ts}${rand}`;
+}
+
+async function resolvePromo(promoCodeInput, user) {
+  const code = String(promoCodeInput || '').trim().toUpperCase();
+  if (!code) return null;
+
+  const promoSnap = await getDocs(query(collection(db, 'promocodes'), where('code', '==', code)));
+  if (promoSnap.empty) return null;
+
+  const promoDoc = promoSnap.docs[0];
+  const promo = promoDoc.data();
+
+  if ((promo.used || 0) >= (promo.quota || 9999)) return null;
+  if (promo.assignedEmail && (!user || user.email !== promo.assignedEmail)) return null;
+  if (user?.usedPromos?.includes(code)) return null;
+
+  return {
+    code,
+    docRef: promoDoc.ref,
+    promo: { code, ...promo },
+    agentId: promo.agentId || null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 1. WEB SELF-SERVE ORDER & DRAFT SAVE
+// ---------------------------------------------------------------------------
 export async function createOrder(data) {
   try {
     const authUser = await getSessionUser();
@@ -14,80 +90,102 @@ export async function createOrder(data) {
     const userSnap = await getDoc(doc(db, 'users', authUser.id));
     const user = userSnap.exists() ? { id: authUser.id, ...userSnap.data() } : { id: authUser.id };
 
-    let formattedPhone = data.contactPhone || user.phone || '';
-    if (formattedPhone && !formattedPhone.startsWith('+62')) {
-      if (formattedPhone.startsWith('0')) formattedPhone = '+62' + formattedPhone.slice(1);
-      else formattedPhone = '+62' + formattedPhone;
-    }
+    const formattedPhone = formatIndonesiaPhone(data.contactPhone || user.phone || '');
 
-    // Sync phone & name if provided
     if (data.contactName || formattedPhone) {
       const updateData = {};
-      if (data.contactName) { updateData.name = data.contactName; }
-      if (formattedPhone) { updateData.phone = formattedPhone; }
-      if (Object.keys(updateData).length > 0) {
-        await updateDoc(doc(db, 'users', user.id), updateData);
-      }
+      if (data.contactName) updateData.name = data.contactName;
+      if (formattedPhone) updateData.phone = formattedPhone;
+      await updateDoc(doc(db, 'users', user.id), updateData);
     }
 
-    const orderId = data.id || crypto.randomUUID();
-    
-    let parsedEventDate = new Date().toISOString();
-    if (data.eventDate) {
-      const d = new Date(data.eventDate);
-      if (!isNaN(d.getTime())) parsedEventDate = d.toISOString();
-    }
-    
+    const orderId = data.id || generateOrderId();
     const orderSnap = await getDoc(doc(db, 'orders', orderId));
-    const isNewOrder = !orderSnap.exists();
-    const existingOrder = isNewOrder ? null : orderSnap.data();
+    const existingOrder = orderSnap.exists() ? orderSnap.data() : null;
 
-    let orderAgentId = null;
-    let promoCodeStr = null;
-    let hasPromo = false;
-    
-    if (data.promoApplied && data.promoApplied.code) {
-      hasPromo = true;
-      promoCodeStr = data.promoApplied.code;
-      const promoQuery = query(collection(db, 'promocodes'), where('code', '==', data.promoApplied.code));
-      const promoSnap = await getDocs(promoQuery);
-      if (!promoSnap.empty) {
-        const promoDoc = promoSnap.docs[0];
-        orderAgentId = promoDoc.data().agentId || null;
-        
-        // Update quota usage ONLY if it's a new order or the promo wasn't applied to this order before
-        if (isNewOrder || existingOrder?.promoCode !== promoCodeStr) {
-          const { increment, arrayUnion } = await import('firebase/firestore');
-          await updateDoc(promoDoc.ref, { used: increment(1) });
-          if (user && user.id) {
-            await updateDoc(doc(db, 'users', user.id), { usedPromos: arrayUnion(promoCodeStr) });
-          }
-        }
-      }
+    if (existingOrder && existingOrder.userId && existingOrder.userId !== user.id) {
+      return { success: false, error: 'Forbidden' };
     }
 
+    const isDraft = data.status === 'ditunda' || data.status === ORDER_STATUS.DRAFT;
+    const nextStatus = isDraft ? ORDER_STATUS.DRAFT : ORDER_STATUS.PROCESSING;
+
+    // Fetch authoritative theme price & features from catalog
+    let themeName = data.themeName || data.themeTitle || 'Dear Adore Theme';
+    let themeCategory = data.themeCategory || 'Basic';
     let basePrice = 127000;
+    let themeFeatures = [];
+
     if (data.themeId) {
       const pSnap = await getDoc(doc(db, 'products', data.themeId));
-      if (pSnap.exists()) basePrice = pSnap.data().price || 127000;
+      if (pSnap.exists()) {
+        const prod = pSnap.data();
+        basePrice = Number(prod.price) || 127000;
+        themeName = prod.name || themeName;
+        themeCategory = prod.category || themeCategory;
+        themeFeatures = prod.features || [];
+      }
     }
-    const addonPrice = data.addonPrice || 0;
-    const pricing = calculateOrderPricing(basePrice, addonPrice, hasPromo);
 
+    // Authoritative server-side addon calculation (fixes client-trusted addonPrice & gallery count bug)
+    const enabledFlags = getEnabledFeatureFlags(themeFeatures);
+    const selectedFlags = extractSelectedAddonFlags(data.additionalFeatures);
+    const photoCount = Array.isArray(data.clientPhotos) ? data.clientPhotos.length : 0;
+    const { items: addonItems, total: addonTotal } = computeAddonBreakdown(enabledFlags, selectedFlags, {
+      photoCount,
+    });
+
+    // Authoritative promo lookup (passes full promo object + real paymentMethod)
+    const promoResult = await resolvePromo(data.promoApplied?.code, user);
+    const paymentMethodId = data.paymentMethod?.id || data.paymentMethod || 'qris';
+    const pricing = calculateOrderPricing(
+      basePrice,
+      addonTotal,
+      promoResult ? promoResult.promo : null,
+      paymentMethodId
+    );
+
+    if (!isDraft && promoResult && existingOrder?.promoCode !== promoResult.code) {
+      await updateDoc(promoResult.docRef, { used: increment(1) });
+      await updateDoc(doc(db, 'users', user.id), { usedPromos: arrayUnion(promoResult.code) });
+    }
+
+    const now = new Date().toISOString();
     const orderData = {
       id: orderId,
       userId: user.id,
+      source: data.source || 'web',
+      channel: data.channel || 'website',
+      showBill: true,
       themeId: data.themeId || 'unknown',
-      themeName: data.themeName || data.themeTitle || 'Dear Adore Theme',
-      clientName: data.contactName || user.displayName || user.name || data.birthdayPersonName || data.eventName || 'Tanpa Nama',
+      themeName,
+      themeCategory,
+      catalogPrice: basePrice,
+      customPrice: null,
+      clientName:
+        data.contactName?.trim() ||
+        user.displayName ||
+        user.name ||
+        data.essentialFeatures?.acara?.eventName ||
+        data.eventName ||
+        'Tanpa Nama',
       clientEmail: user.email || 'Tanpa Email',
       clientWa: formattedPhone || 'Tanpa WA',
-      eventType: data.eventType || data.themeCategory || 'Lainnya',
-      eventDate: parsedEventDate,
-      paymentMethod: data.paymentMethod?.id || data.paymentMethod || 'manual',
-      paymentStatus: data.paymentStatus || 'unpaid',
-      agentId: orderAgentId,
-      packageData: data,
+      eventType: data.essentialFeatures?.acara?.eventType || data.eventType || 'Lainnya',
+      eventDate: parseIsoDate(data.essentialFeatures?.detailAcara?.eventDate || data.eventDate),
+      paymentMethod: paymentMethodId,
+      paymentStatus: existingOrder?.paymentStatus === 'paid' ? 'paid' : 'unpaid',
+      paidAmount: existingOrder?.paymentStatus === 'paid' ? existingOrder.paidAmount || pricing.grandTotal : 0,
+      agentId: promoResult?.agentId || existingOrder?.agentId || null,
+      packageData: {
+        ...data,
+        additionalCostDetails: addonItems,
+        basePrice: pricing.basePrice,
+        addonPrice: pricing.addonTotal,
+        discountAmount: pricing.discountAmount,
+        serviceFee: pricing.displayedServiceFee,
+        totalPrice: pricing.grandTotal,
+      },
       clientPhotos: data.clientPhotos || [],
       basePrice: pricing.basePrice,
       discountAmount: pricing.discountAmount,
@@ -97,28 +195,322 @@ export async function createOrder(data) {
       serviceFee: pricing.displayedServiceFee,
       totalPrice: pricing.grandTotal,
       commissionAmount: pricing.commissionAmount,
-      promoCode: promoCodeStr,
-      status: data.status || 'pending',
-      isPriority: data.isPriority || false,
-      createdAt: new Date().toISOString()
+      promoCode: promoResult?.code || null,
+      status: nextStatus,
+      isPriority: Boolean(data.isPriority),
+      createdAt: existingOrder?.createdAt || now,
+      updatedAt: now,
     };
 
     await setDoc(doc(db, 'orders', orderId), orderData, { merge: true });
 
-    return { success: true, orderId };
+    return {
+      success: true,
+      orderId,
+      summary: {
+        id: orderId,
+        themeName,
+        eventName: orderData.packageData?.essentialFeatures?.acara?.eventName || orderData.clientName,
+        basePrice: pricing.basePrice,
+        discountAmount: pricing.discountAmount,
+        addonPrice: pricing.addonTotal,
+        serviceFee: pricing.displayedServiceFee,
+        totalPrice: pricing.grandTotal,
+        promoApplied: promoResult?.promo || null,
+        paymentStatus: orderData.paymentStatus,
+        showBill: true,
+        channel: orderData.channel,
+      },
+    };
   } catch (error) {
     return { success: false, error: error.message };
   }
 }
 
+// ---------------------------------------------------------------------------
+// 2. ADMIN MANUAL ORDER (Multi-Platform: Shopee, WhatsApp, IG, TikTok, etc.)
+//    Generates an embedded form link tied to a specific theme, custom price,
+//    and toggleable Bill (Slide 3).
+// ---------------------------------------------------------------------------
+export async function createManualOrder(input) {
+  try {
+    const adminUser = await requireRole(['admin', 'agent', 'sales']);
+
+    if (!input?.themeId) return { success: false, error: 'Tema wajib dipilih.' };
+
+    const prodSnap = await getDoc(doc(db, 'products', input.themeId));
+    if (!prodSnap.exists()) return { success: false, error: 'Tema tidak ditemukan di katalog.' };
+    const prod = prodSnap.data();
+
+    const customPrice = Math.max(0, Math.round(Number(input.customPrice) || 0));
+    const showBill = Boolean(input.showBill);
+    const channel = input.channel || 'whatsapp';
+    const orderId = generateOrderId();
+    // ponytail: 16-char random hex token stored on order doc; ceiling is link is bearer auth until form is submitted.
+    const accessToken = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+    const now = new Date().toISOString();
+
+    const orderData = {
+      id: orderId,
+      accessToken,
+      userId: null,
+      createdBy: adminUser.id,
+      source: 'admin_manual',
+      channel,
+      themeId: prodSnap.id,
+      themeName: prod.name || 'Dear Adore Theme',
+      themeCategory: prod.category || 'Basic',
+      catalogPrice: Number(prod.price) || 0,
+      customPrice,
+      showBill,
+      clientName: input.clientName?.trim() || '',
+      clientEmail: '',
+      clientWa: formatIndonesiaPhone(input.clientWa || ''),
+      adminNotes: input.adminNotes?.trim() || '',
+      eventType: '',
+      eventDate: null,
+      paymentMethod: showBill ? 'pending' : channel,
+      paymentStatus: showBill ? 'unpaid' : 'paid',
+      paidAmount: showBill ? 0 : customPrice,
+      paidAt: showBill ? null : now,
+      agentId: adminUser.dbRole === 'sales' ? adminUser.id : null,
+      packageData: null,
+      clientPhotos: [],
+      basePrice: customPrice,
+      discountAmount: 0,
+      discountedBase: customPrice,
+      addonPrice: 0,
+      subtotal: customPrice,
+      serviceFee: 0,
+      totalPrice: customPrice,
+      commissionAmount: 0,
+      promoCode: null,
+      status: ORDER_STATUS.AWAITING_FORM,
+      isPriority: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await setDoc(doc(db, 'orders', orderId), orderData);
+
+    return {
+      success: true,
+      orderId,
+      accessToken,
+      formPath: `/buat-undangan?order=${orderId}&token=${accessToken}`,
+      order: JSON.parse(JSON.stringify(orderData)),
+    };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+}
+
+// Public token-verified loader for customer opening an Admin-generated embedded form link.
+export async function getOrderForForm(orderId, token) {
+  try {
+    if (!orderId || !token) return { success: false, error: 'Tautan pesanan tidak valid.' };
+
+    const orderSnap = await getDoc(doc(db, 'orders', orderId));
+    if (!orderSnap.exists()) return { success: false, error: 'Pesanan tidak ditemukan.' };
+
+    const order = orderSnap.data();
+    if (!order.accessToken || order.accessToken !== token) {
+      return { success: false, error: 'Token akses formulir tidak valid.' };
+    }
+
+    let theme = {
+      id: order.themeId,
+      name: order.themeName || 'Dear Adore Theme',
+      category: order.themeCategory || 'Basic',
+      basePrice: typeof order.customPrice === 'number' ? order.customPrice : order.basePrice || 0,
+      catalogPrice: order.catalogPrice || 0,
+      essentialFeatures: [],
+    };
+
+    if (order.themeId) {
+      const pSnap = await getDoc(doc(db, 'products', order.themeId));
+      if (pSnap.exists()) {
+        const prod = pSnap.data();
+        theme = {
+          id: pSnap.id,
+          name: prod.name || theme.name,
+          category: prod.category || theme.category,
+          basePrice: typeof order.customPrice === 'number' ? order.customPrice : Number(prod.price) || 0,
+          catalogPrice: Number(prod.price) || 0,
+          essentialFeatures: prod.features || [],
+        };
+      }
+    }
+
+    const status = normalizeOrderStatus(order.status);
+
+    return {
+      success: true,
+      data: {
+        id: order.id,
+        channel: order.channel || 'whatsapp',
+        showBill: Boolean(order.showBill),
+        customPrice: typeof order.customPrice === 'number' ? order.customPrice : theme.basePrice,
+        totalPrice: order.totalPrice || 0,
+        paidAmount: order.paidAmount || 0,
+        paymentStatus: order.paymentStatus || 'unpaid',
+        status,
+        alreadySubmitted: status !== ORDER_STATUS.AWAITING_FORM,
+        eventName: order.packageData?.essentialFeatures?.acara?.eventName || '',
+        prefill: {
+          clientName: order.clientName || '',
+          clientWa: order.clientWa || '',
+        },
+        theme,
+      },
+    };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+}
+
+// Guest-safe submission for customers filling out an Admin-generated embedded form link.
+export async function submitManualOrderForm(orderId, token, data) {
+  try {
+    if (!orderId || !token) return { success: false, error: 'Tautan pesanan tidak valid.' };
+
+    const orderRef = doc(db, 'orders', orderId);
+    const orderSnap = await getDoc(orderRef);
+    if (!orderSnap.exists()) return { success: false, error: 'Pesanan tidak ditemukan.' };
+
+    const order = orderSnap.data();
+    if (!order.accessToken || order.accessToken !== token) {
+      return { success: false, error: 'Token akses formulir tidak valid.' };
+    }
+
+    if (normalizeOrderStatus(order.status) !== ORDER_STATUS.AWAITING_FORM) {
+      return { success: false, error: 'Data undangan untuk pesanan ini sudah dikirim sebelumnya.' };
+    }
+
+    // Always read locked theme features from DB (client cannot override themeId, customPrice, or showBill).
+    let themeFeatures = [];
+    if (order.themeId) {
+      const pSnap = await getDoc(doc(db, 'products', order.themeId));
+      if (pSnap.exists()) themeFeatures = pSnap.data().features || [];
+    }
+
+    const enabledFlags = getEnabledFeatureFlags(themeFeatures);
+    const selectedFlags = extractSelectedAddonFlags(data.additionalFeatures);
+    const photoCount = Array.isArray(data.clientPhotos) ? data.clientPhotos.length : 0;
+    const { items: addonItems, total: computedAddonTotal } = computeAddonBreakdown(
+      enabledFlags,
+      selectedFlags,
+      { photoCount }
+    );
+
+    const lockedBasePrice = typeof order.customPrice === 'number' ? order.customPrice : order.basePrice || 0;
+    const showBill = Boolean(order.showBill);
+    const now = new Date().toISOString();
+
+    let pricing;
+    let promoResult = null;
+    let paymentMethodId = order.paymentMethod || order.channel || 'manual';
+
+    if (!showBill) {
+      // Already paid off-platform (Shopee/WA/etc.): preserve exact settled custom price.
+      pricing = calculateOrderPricing(lockedBasePrice, 0, null, paymentMethodId, { skipServiceFee: true });
+    } else {
+      promoResult = await resolvePromo(data.promoApplied?.code, null);
+      paymentMethodId = data.paymentMethod?.id || data.paymentMethod || 'qris';
+      pricing = calculateOrderPricing(
+        lockedBasePrice,
+        computedAddonTotal,
+        promoResult ? promoResult.promo : null,
+        paymentMethodId
+      );
+
+      if (promoResult) {
+        await updateDoc(promoResult.docRef, { used: increment(1) });
+      }
+    }
+
+    const formattedPhone = formatIndonesiaPhone(data.contactPhone || order.clientWa || '');
+    const clientName =
+      data.contactName?.trim() ||
+      order.clientName ||
+      data.essentialFeatures?.acara?.eventName ||
+      'Tanpa Nama';
+    const eventName = data.essentialFeatures?.acara?.eventName || data.eventName || 'Undangan Acara';
+    const eventType = data.essentialFeatures?.acara?.eventType || data.eventType || 'Lainnya';
+    const eventDate = parseIsoDate(data.essentialFeatures?.detailAcara?.eventDate || data.eventDate);
+
+    const updatePayload = {
+      clientName,
+      clientWa: formattedPhone || 'Tanpa WA',
+      eventType,
+      eventDate,
+      paymentMethod: paymentMethodId,
+      paymentStatus: showBill ? order.paymentStatus || 'unpaid' : 'paid',
+      paidAmount: showBill ? order.paidAmount || 0 : lockedBasePrice,
+      paidAt: showBill ? order.paidAt || null : order.paidAt || now,
+      agentId: promoResult?.agentId || order.agentId || null,
+      packageData: {
+        ...data,
+        themeId: order.themeId,
+        themeTitle: order.themeName,
+        additionalCostDetails: showBill ? addonItems : [],
+        basePrice: pricing.basePrice,
+        addonPrice: pricing.addonTotal,
+        discountAmount: pricing.discountAmount,
+        serviceFee: pricing.displayedServiceFee,
+        totalPrice: pricing.grandTotal,
+      },
+      clientPhotos: data.clientPhotos || [],
+      basePrice: pricing.basePrice,
+      discountAmount: pricing.discountAmount,
+      discountedBase: pricing.discountedBase,
+      addonPrice: pricing.addonTotal,
+      subtotal: pricing.subtotal,
+      serviceFee: pricing.displayedServiceFee,
+      totalPrice: pricing.grandTotal,
+      commissionAmount: pricing.commissionAmount,
+      promoCode: promoResult?.code || order.promoCode || null,
+      status: ORDER_STATUS.PROCESSING,
+      submittedAt: now,
+      updatedAt: now,
+    };
+
+    await updateDoc(orderRef, updatePayload);
+
+    return {
+      success: true,
+      orderId,
+      summary: {
+        id: orderId,
+        themeName: order.themeName,
+        eventName,
+        basePrice: pricing.basePrice,
+        discountAmount: pricing.discountAmount,
+        addonPrice: pricing.addonTotal,
+        serviceFee: pricing.displayedServiceFee,
+        totalPrice: pricing.grandTotal,
+        promoApplied: promoResult?.promo || null,
+        paymentStatus: updatePayload.paymentStatus,
+        showBill,
+        channel: order.channel,
+      },
+    };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3. QUERIES & ADMIN ORDER LIFECYCLE ACTIONS
+// ---------------------------------------------------------------------------
 export async function getUserOrders() {
   try {
     const user = await getSessionUser();
     if (!user) return { success: false, data: [] };
+
     const q = query(collection(db, 'orders'), where('userId', '==', user.id));
     const snap = await getDocs(q);
-    let data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-    // Sort descending by createdAt in memory to avoid Firestore index requirement
+    let data = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     data.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
     data = JSON.parse(JSON.stringify(data));
     return { success: true, data };
@@ -129,10 +521,10 @@ export async function getUserOrders() {
 
 export async function getOrders() {
   try {
-    await requireRole(['admin', 'agent', 'finance']);
+    await requireRole(['admin', 'agent', 'finance', 'sales']);
     const q = query(collection(db, 'orders'), orderBy('createdAt', 'desc'));
     const snap = await getDocs(q);
-    const data = JSON.parse(JSON.stringify(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
+    const data = JSON.parse(JSON.stringify(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
     return { success: true, data };
   } catch (error) {
     return { success: false, error: error.message };
@@ -142,20 +534,84 @@ export async function getOrders() {
 export async function updateOrderStatus(orderId, newStatus) {
   try {
     await requireRole(['admin', 'agent', 'sales']);
-    await updateDoc(doc(db, 'orders', orderId), { status: newStatus });
+    await updateDoc(doc(db, 'orders', orderId), {
+      status: normalizeOrderStatus(newStatus),
+      updatedAt: new Date().toISOString(),
+    });
     return { success: true };
   } catch (error) {
     return { success: false, error: error.message };
   }
 }
 
-export async function confirmOrderPayment(orderId) {
+export async function confirmOrderPayment(orderId, paidAmountOverride) {
   try {
-    await requireRole(['admin', 'agent', 'sales']);
-    await updateDoc(doc(db, 'orders', orderId), { 
+    await requireRole(['admin', 'agent', 'sales', 'finance']);
+    const orderRef = doc(db, 'orders', orderId);
+    const snap = await getDoc(orderRef);
+    if (!snap.exists()) return { success: false, error: 'Pesanan tidak ditemukan.' };
+
+    const order = snap.data();
+    const settledAmount =
+      typeof paidAmountOverride === 'number' && paidAmountOverride >= 0
+        ? Math.round(paidAmountOverride)
+        : Number(order.totalPrice || order.customPrice || 0);
+
+    const currentStatus = normalizeOrderStatus(order.status);
+    const nextStatus =
+      currentStatus === ORDER_STATUS.DRAFT ? ORDER_STATUS.PROCESSING : currentStatus;
+
+    await updateDoc(orderRef, {
       paymentStatus: 'paid',
-      status: 'proses' 
+      paidAmount: settledAmount,
+      totalPrice: settledAmount,
+      paidAt: new Date().toISOString(),
+      status: nextStatus,
+      updatedAt: new Date().toISOString(),
     });
+    return { success: true };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+}
+
+export async function updateManualOrderConfig(orderId, updates) {
+  try {
+    await requireRole(['admin', 'agent']);
+    const orderRef = doc(db, 'orders', orderId);
+    const snap = await getDoc(orderRef);
+    if (!snap.exists()) return { success: false, error: 'Pesanan tidak ditemukan.' };
+
+    const order = snap.data();
+    const customPrice =
+      updates.customPrice !== undefined
+        ? Math.max(0, Math.round(Number(updates.customPrice) || 0))
+        : order.customPrice;
+    const showBill = updates.showBill !== undefined ? Boolean(updates.showBill) : Boolean(order.showBill);
+    const now = new Date().toISOString();
+
+    const patch = {
+      customPrice,
+      basePrice: customPrice,
+      showBill,
+      channel: updates.channel || order.channel,
+      adminNotes: updates.adminNotes !== undefined ? updates.adminNotes.trim() : order.adminNotes || '',
+      updatedAt: now,
+    };
+
+    if (!showBill) {
+      patch.paymentStatus = 'paid';
+      patch.paidAmount = customPrice;
+      patch.totalPrice = customPrice;
+      patch.paidAt = order.paidAt || now;
+    } else if (order.status === ORDER_STATUS.AWAITING_FORM) {
+      patch.paymentStatus = 'unpaid';
+      patch.paidAmount = 0;
+      patch.totalPrice = customPrice;
+      patch.paidAt = null;
+    }
+
+    await updateDoc(orderRef, patch);
     return { success: true };
   } catch (error) {
     return { success: false, error: error.message };
@@ -168,22 +624,23 @@ export async function updateOrderLinks(orderId, previewUrl, rsvpUrl, deadlineDay
     const snap = await getDoc(doc(db, 'orders', orderId));
     if (!snap.exists()) throw new Error('Not found');
     const orderData = snap.data();
-    
-    if (authUser.dbRole === 'agent' && orderData.agentId !== authUser.id) {
+
+    if (authUser.dbRole === 'agent' && orderData.agentId && orderData.agentId !== authUser.id) {
       throw new Error('Unauthorized');
     }
 
     const updatedPackageData = {
-      ...packageData,
+      ...(packageData || orderData.packageData || {}),
       previewUrl,
       rsvpUrl,
-      deadlineDays
+      deadlineDays,
     };
-    const newStatus = (previewUrl && rsvpUrl) ? 'selesai' : 'proses';
-    
-    await updateDoc(doc(db, 'orders', orderId), { 
+    const newStatus = previewUrl && rsvpUrl ? ORDER_STATUS.COMPLETED : ORDER_STATUS.PROCESSING;
+
+    await updateDoc(doc(db, 'orders', orderId), {
       packageData: updatedPackageData,
-      status: newStatus 
+      status: newStatus,
+      updatedAt: new Date().toISOString(),
     });
     return { success: true };
   } catch (error) {
@@ -199,18 +656,22 @@ export async function deleteOrder(orderId) {
     const orderData = snap.data();
 
     if (authUser.dbRole === 'user' && orderData.userId !== authUser.id) throw new Error('Unauthorized');
-    if ((authUser.dbRole === 'agent' || authUser.dbRole === 'sales') && orderData.agentId !== authUser.id && orderData.userId !== authUser.id) {
+    if (
+      (authUser.dbRole === 'agent' || authUser.dbRole === 'sales') &&
+      orderData.agentId !== authUser.id &&
+      orderData.userId !== authUser.id &&
+      orderData.createdBy !== authUser.id
+    ) {
       throw new Error('Unauthorized');
     }
-    
+
     await deleteDoc(doc(db, 'orders', orderId));
-    
-    // Also try deleting drafts with same ID
+
     const draftSnap = await getDoc(doc(db, 'drafts', orderId));
     if (draftSnap.exists()) {
-       await deleteDoc(doc(db, 'drafts', orderId));
+      await deleteDoc(doc(db, 'drafts', orderId));
     }
-    
+
     return { success: true };
   } catch (error) {
     return { success: false, error: error.message };

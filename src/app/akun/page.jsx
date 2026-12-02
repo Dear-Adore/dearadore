@@ -41,6 +41,7 @@ import { auth } from '../../lib/firebase';
 import { onAuthStateChanged, updateProfile, updatePassword, signOut } from 'firebase/auth';
 import LoginView from '../../components/LoginView';
 import { AdoreCache } from '../../lib/adoreCache';
+import { ORDER_STATUS, normalizeOrderStatus } from '../../lib/orderSchema';
 
 const statusTabs = [
   { id: 'selesai', label: 'Pesanan' },
@@ -186,13 +187,13 @@ export default function AkunPage() {
               packageName: o.package?.name || pkg.package?.name || 'Paket Utama',
               price: Number(o.package?.price || pkg.package?.price || o.totalPrice || 0),
               statusNote: `Paket ${o.package?.name || pkg.package?.name || 'Utama'} • Rp ${Number(o.totalPrice || 0).toLocaleString('id-ID')}`,
-              orderStatus: (o.status || 'proses').toLowerCase(),
+              orderStatus: normalizeOrderStatus(o.status),
               rawOrder: o,
             };
 
-            if (projectObj.orderStatus === 'selesai' || projectObj.orderStatus === 'completed') {
+            if (projectObj.orderStatus === ORDER_STATUS.COMPLETED) {
               dynamicSelesai.push(projectObj);
-            } else if (projectObj.orderStatus === 'ditunda') {
+            } else if (projectObj.orderStatus === ORDER_STATUS.DRAFT) {
               dynamicDitunda.push({
                 id: o.id,
                 themeId: o.themeId,
@@ -310,7 +311,7 @@ export default function AkunPage() {
 
   const currentProjects = allProjects[activeTab] || [];
 
-  const totalActiveCount = (allProjects.selesai || []).filter(p => p.orderStatus === 'proses').length;
+  const totalActiveCount = (allProjects.selesai || []).filter(p => p.orderStatus === ORDER_STATUS.PROCESSING).length;
   const totalAllCount =
     (allProjects.ditunda || []).length +
     (allProjects.selesai || []).length;
