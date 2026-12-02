@@ -5,9 +5,11 @@ import { addProduct, updateProduct, getProducts, deleteProduct } from '../../act
 import { useState, useEffect } from 'react';
 import { Layers, Plus, X, Edit2, Trash2 } from 'lucide-react';
 import { colorOptions } from '../../../data/katalogData';
+import { AdoreCache } from '../../../lib/adoreCache';
 
 const GLOBAL_FEATURES = ['Video', 'Countdown Timer', 'Dress Code', 'Gallery', 'Amplop Digital', 'Menu Selection', 'Live Streaming', 'QR Code Check-in', 'Custom Domain .com'];
-const AVAILABLE_TAGS = ['Wedding', 'Anniversary', 'Graduation', 'Ceremony', 'Baby Shower', 'Birthday'];
+
+const AVAILABLE_TAGS = ['Wedding', 'Birthday', 'Pawiwahan', 'Mepandes', 'Ceremony'];
 
 export default function CatalogManagerPage() {
   const [products, setProducts] = useState([]);
@@ -63,6 +65,7 @@ export default function CatalogManagerPage() {
 
     const res = await deleteProduct(id);
     if (res.success) {
+      AdoreCache.clear('katalog_products_v2');
       fetchProducts();
     } else {
       alert('Gagal menghapus produk: ' + res.error);
@@ -80,6 +83,7 @@ export default function CatalogManagerPage() {
     );
     
     if (res.success) {
+      AdoreCache.clear('katalog_products_v2');
       setIsModalOpen(false);
       setFormData({ name: '', category: 'Basic', price: 127000, previewImage: '', videoUrl: '', previewUrl: '', features: [], tags: [], colors: [] });
       fetchProducts();
@@ -122,6 +126,7 @@ export default function CatalogManagerPage() {
       editFormData.colors
     );
     if (res.success) {
+      AdoreCache.clear('katalog_products_v2');
       setIsEditModalOpen(false);
       fetchProducts();
     } else {

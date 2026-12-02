@@ -1,11 +1,10 @@
 export const categories = [
   'Semua',
-  'Birthday',
   'Wedding',
-  'Anniversary',
-  'Graduation',
+  'Birthday',
+  'Pawiwahan',
+  'Mepandes',
   'Ceremony',
-  'Baby Shower',
 ];
 
 export const DEFAULT_ESSENTIAL_FEATURES = [

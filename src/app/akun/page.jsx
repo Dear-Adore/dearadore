@@ -350,7 +350,7 @@ export default function AkunPage() {
             ...raw,
           },
           eventHosts: raw.eventHosts || (raw.birthdayPersonName ? raw.birthdayPersonName.split(' & ') : []),
-          selectedEventTag: raw.selectedEventTag || (raw.eventType === 'Birthday' ? 'Birthday' : 'Wedding'),
+          selectedEventTag: raw.selectedEventTag || (['Wedding', 'Birthday', 'Pawiwahan', 'Mepandes', 'Ceremony'].includes(raw.eventType) ? raw.eventType : 'Wedding'),
           additionalFeatures: raw.additionalFeatures || {},
           selectedPackage: raw.selectedPackage || raw.package?.id || 'gold',
           paymentMethod: raw.paymentMethod?.id || 'qris',

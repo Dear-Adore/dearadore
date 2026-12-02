@@ -43,7 +43,8 @@ export default function KatalogPage() {
       // ponytail: AdoreCache uses localStorage with 15-min TTL.
       // Ceiling: stale products if admin edits mid-session.
       // Upgrade: BroadcastChannel from admin panel to bust this key.
-      const cached = AdoreCache.get('katalog_products');
+      AdoreCache.clear('katalog_products');
+      const cached = AdoreCache.get('katalog_products_v2');
       if (cached) {
         setDbProducts(cached);
         setIsLoading(false);
@@ -70,7 +71,7 @@ export default function KatalogPage() {
           features: p.features || [],
           tags: p.tags || []
         }));
-        AdoreCache.set('katalog_products', mapped);
+        AdoreCache.set('katalog_products_v2', mapped);
         setDbProducts(mapped);
       } else {
         console.error("DB Error:", res.error);

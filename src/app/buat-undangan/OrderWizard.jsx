@@ -40,7 +40,7 @@ const presetColors = [
   { name: 'Ungu', hex: '#A855F7' },
 ];
 
-const eventTags = ['Pernikahan', 'Ulang Tahun', 'Lamaran', 'Syukuran', 'Anniversary', 'Kustom'];
+const eventTags = ['Wedding', 'Birthday', 'Pawiwahan', 'Mepandes', 'Ceremony', 'Kustom'];
 
 const hoursList = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
 const minutesList = ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'];
@@ -114,7 +114,7 @@ function OrderWizardContent({ salesMode = false }) {
 
   // State: Acara & Pemilik Acara
   const [eventHosts, setEventHosts] = useState(['']);
-  const [selectedEventTag, setSelectedEventTag] = useState('Ulang Tahun');
+  const [selectedEventTag, setSelectedEventTag] = useState('Wedding');
 
   // State: Waktu / Jam Scrollable
   const [eventHour, setEventHour] = useState('18');
@@ -129,7 +129,7 @@ function OrderWizardContent({ salesMode = false }) {
   const [formData, setFormData] = useState({
     // 1. Acara
     eventName: '',
-    eventType: 'Ulang Tahun',
+    eventType: 'Wedding',
     birthdayPersonName: '',
 
     // Kontak Client
