@@ -132,11 +132,13 @@ export default function ProductDetail({ params }) {
   };
   if (loading) {
     return (
-      <div style={{ maxWidth: '900px', margin: '0 auto', paddingBottom: '7rem', background: '#FFFFFF', minHeight: '100vh' }}>
+      <div style={{ maxWidth: '900px', margin: '0 auto', paddingTop: '4.25rem', paddingBottom: '7rem', background: '#FFFFFF', minHeight: '100vh' }}>
         {/* Skeleton Top Navigation */}
-        <div style={{ padding: '1rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <div style={{ width: '36px', height: '36px', borderRadius: '50%', background: '#F3F4F6', animation: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite' }} />
-          <div style={{ width: '120px', height: '20px', borderRadius: '4px', background: '#F3F4F6', animation: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite' }} />
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, zIndex: 1000, background: 'rgba(255, 255, 255, 0.92)', backdropFilter: 'blur(10px)', WebkitBackdropFilter: 'blur(10px)', borderBottom: '1px solid rgba(0, 0, 0, 0.05)' }}>
+          <div style={{ maxWidth: '900px', margin: '0 auto', padding: 'calc(env(safe-area-inset-top, 0px) + 0.85rem) 1rem 0.85rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
+            <div style={{ width: '36px', height: '36px', borderRadius: '50%', background: '#F3F4F6', animation: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite' }} />
+            <div style={{ width: '120px', height: '20px', borderRadius: '4px', background: '#F3F4F6', animation: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite' }} />
+          </div>
         </div>
 
         <div className="katalog-detail-layout">
@@ -171,71 +173,78 @@ export default function ProductDetail({ params }) {
   }
 
   return (
-    <div style={{ maxWidth: '900px', margin: '0 auto', paddingBottom: '7rem', background: '#FFFFFF', minHeight: '100vh' }}>
+    <div style={{ maxWidth: '900px', margin: '0 auto', paddingTop: '4.25rem', paddingBottom: '7rem', background: '#FFFFFF', minHeight: '100vh' }}>
 
       {/* Top Navigation */}
       <div style={{
-        position: 'sticky',
+        position: 'fixed',
         top: 0,
-        zIndex: 50,
-        padding: '1rem',
-        background: 'rgba(255, 255, 255, 0.9)',
+        left: 0,
+        right: 0,
+        zIndex: 1000,
+        background: 'rgba(255, 255, 255, 0.92)',
         backdropFilter: 'blur(10px)',
         WebkitBackdropFilter: 'blur(10px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between'
+        borderBottom: '1px solid rgba(0, 0, 0, 0.05)',
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-          <Link href="/katalog" style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: '36px',
-            height: '36px',
-            borderRadius: '50%',
-            background: 'rgba(255,255,255,0.8)',
-            boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
-            color: 'var(--text-main)',
-            textDecoration: 'none'
-          }}>
-            <ArrowLeft size={20} />
-          </Link>
-          <span style={{ fontWeight: 600, fontSize: '1rem', color: 'var(--text-main)' }}>
-            Detail Undangan
-          </span>
+        <div style={{
+          maxWidth: '900px',
+          margin: '0 auto',
+          padding: 'calc(env(safe-area-inset-top, 0px) + 0.85rem) 1rem 0.85rem',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+            <Link href="/katalog" style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: '36px',
+              height: '36px',
+              borderRadius: '50%',
+              background: 'rgba(255,255,255,0.8)',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
+              color: 'var(--text-main)',
+              textDecoration: 'none'
+            }}>
+              <ArrowLeft size={20} />
+            </Link>
+            <span style={{ fontWeight: 600, fontSize: '1rem', color: 'var(--text-main)' }}>
+              Detail Undangan
+            </span>
+          </div>
+          <button 
+            onClick={() => {
+              if (navigator.share) {
+                navigator.share({
+                  title: product.name,
+                  text: 'Lihat tema undangan ini di Dear Adore',
+                  url: window.location.href,
+                }).catch(() => {});
+              } else {
+                navigator.clipboard.writeText(window.location.href);
+                alert('Link berhasil disalin!');
+              }
+            }}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: '36px',
+              height: '36px',
+              borderRadius: '50%',
+              background: 'rgba(255,255,255,0.8)',
+              boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
+              color: 'var(--text-main)',
+              border: 'none',
+              cursor: 'pointer'
+            }}
+            title="Bagikan"
+          >
+            <Share2 size={18} />
+          </button>
         </div>
-        <button 
-          onClick={() => {
-            if (navigator.share) {
-              navigator.share({
-                title: product.name,
-                text: 'Lihat tema undangan ini di Dear Adore',
-                url: window.location.href,
-              }).catch(() => {});
-            } else {
-              navigator.clipboard.writeText(window.location.href);
-              alert('Link berhasil disalin!');
-            }
-          }}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: '36px',
-            height: '36px',
-            borderRadius: '50%',
-            background: 'rgba(255,255,255,0.8)',
-            boxShadow: '0 2px 8px rgba(0,0,0,0.05)',
-            color: 'var(--text-main)',
-            border: 'none',
-            cursor: 'pointer'
-          }}
-          title="Bagikan"
-        >
-          <Share2 size={18} />
-        </button>
-        
       </div>
 
       <div className="katalog-detail-layout">
