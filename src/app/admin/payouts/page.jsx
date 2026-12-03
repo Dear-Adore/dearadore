@@ -1,9 +1,8 @@
 'use client';
-import { approveWithdrawal, getWithdrawals } from '../../actions/withdrawActions';
-
 
 import { useState, useEffect } from 'react';
-import { CreditCard, Upload } from 'lucide-react';
+import { Upload, RefreshCw, ExternalLink } from 'lucide-react';
+import { approveWithdrawal, getWithdrawals } from '../../actions/withdrawActions';
 
 export default function WithdrawalsAdminPage() {
   const [withdrawals, setWithdrawals] = useState([]);
@@ -16,8 +15,7 @@ export default function WithdrawalsAdminPage() {
 
   const fetchWithdrawals = async () => {
     setLoading(true);
-
-    const res = await getWithdrawals(); // Admin gets all
+    const res = await getWithdrawals();
     if (res.success) setWithdrawals(res.data);
     setLoading(false);
   };
@@ -33,134 +31,134 @@ export default function WithdrawalsAdminPage() {
       formData.append('upload_preset', 'dearadore_preset');
       formData.append('folder', `withdraw/${withdrawId}`);
 
-      const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || 'dcwq2i77b'; // Fallback to their existing project cloud name if any, but since the env is typically available we just use it
-      
+      const cloudName = process.env.NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME || 'dcwq2i77b';
       const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
         method: 'POST',
         body: formData,
       });
       const data = await res.json();
-      
-      if (res.ok && data.secure_url) {
 
+      if (res.ok && data.secure_url) {
         const updateRes = await approveWithdrawal(withdrawId, data.secure_url);
-        
-        if (updateRes.success) {
-          alert('Bukti bayar berhasil diupload dan status komisi cair!');
-          fetchWithdrawals();
-        } else {
-          alert('Gagal update status: ' + updateRes.error);
-        }
+        if (updateRes.success) fetchWithdrawals();
+        else alert('Gagal: ' + updateRes.error);
       } else {
-        alert('Gagal upload ke Cloudinary');
+        alert('Gagal unggah bukti.');
       }
     } catch (error) {
-      console.error(error);
-      alert('Terjadi kesalahan saat upload');
+      alert('Terjadi kesalahan unggah.');
     }
     setUploadingId(null);
   };
 
   return (
-    <div className="admin-page-container relative">
-      <div className="admin-page-header" style={{ marginBottom: '1.5rem' }}>
-        <div className="admin-page-title-section">
-          <div className="admin-breadcrumb">
-            <span className="tag-icon">💳</span> Withdrawals
-          </div>
-          <h1 className="admin-page-title">Penarikan Komisi Agen</h1>
-          <p style={{ color: '#6B7280', fontSize: '0.85rem', marginTop: '0.5rem', maxWidth: '600px' }}>
-            Kelola permintaan penarikan komisi dari agen dan sales. Upload bukti transfer untuk menyelesaikan.
-          </p>
+    <div className="ue-page">
+      <div className="ue-header">
+        <div>
+          <div className="ue-eyebrow">OPERASIONAL</div>
+          <h1 className="ue-title">Penarikan Komisi</h1>
         </div>
-        <div className="admin-header-actions">
-          <button className="admin-btn primary" onClick={fetchWithdrawals}>
-            <CreditCard size={14} /> Refresh
+        <div className="ue-actions">
+          <button
+            type="button"
+            className="ue-icon-btn"
+            onClick={fetchWithdrawals}
+            title="Segarkan"
+            disabled={loading}
+          >
+            <RefreshCw size={15} />
           </button>
         </div>
       </div>
-      
-      <div className="admin-card rules-card">
-        <div className="card-header">
-          <h3>Permintaan Penarikan Komisi</h3>
-        </div>
-        <div className="card-body" style={{ padding: 0 }}>
-          {loading ? (
-            <div style={{ padding: '2rem', textAlign: 'center', color: '#6B7280' }}>Memuat data penarikan...</div>
-          ) : (
-            <div className="admin-table-container">
-              <table className="admin-table" style={{ minWidth: '800px' }}>
-                <thead>
-                  <tr>
-                    <th>ID Penarikan</th>
-                    <th>Agen</th>
-                    <th>Nominal (Bersih)</th>
-                    <th>Metode & Rekening</th>
-                    <th>Tanggal</th>
-                    <th>Status</th>
-                    <th style={{ textAlign: 'right' }}>Aksi / Bukti</th>
+
+      <div className="ue-card">
+        {loading ? (
+          <div style={{ padding: '32px', textAlign: 'center', color: '#94A3B8', fontSize: '13px' }}>
+            Memuat…
+          </div>
+        ) : withdrawals.length === 0 ? (
+          <div style={{ padding: '32px', textAlign: 'center', color: '#94A3B8', fontSize: '13px' }}>
+            Belum ada permintaan penarikan.
+          </div>
+        ) : (
+          <div className="ue-table-wrap">
+            <table className="ue-table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Agen</th>
+                  <th>Tujuan</th>
+                  <th style={{ textAlign: 'right' }}>Bersih</th>
+                  <th>Tanggal</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Bukti</th>
+                </tr>
+              </thead>
+              <tbody>
+                {withdrawals.map((w) => (
+                  <tr key={w.id}>
+                    <td className="ue-mono" style={{ color: '#64748B' }}>
+                      {w.id.slice(0, 8)}
+                    </td>
+                    <td style={{ fontWeight: 600 }}>{w.agentName || '—'}</td>
+                    <td>
+                      <div style={{ fontWeight: 500 }}>{w.paymentMethod}</div>
+                      <div className="ue-mono" style={{ fontSize: '11.5px', color: '#64748B' }}>
+                        {w.accountNumber}
+                      </div>
+                    </td>
+                    <td className="ue-num" style={{ textAlign: 'right' }}>
+                      <div style={{ fontWeight: 600 }}>
+                        Rp {(w.amount - (w.adminFee || 2500)).toLocaleString('id-ID')}
+                      </div>
+                      <div style={{ fontSize: '11px', color: '#94A3B8' }}>
+                        Kotor Rp {w.amount.toLocaleString('id-ID')}
+                      </div>
+                    </td>
+                    <td className="ue-num" style={{ color: '#64748B', whiteSpace: 'nowrap' }}>
+                      {new Date(w.createdAt).toLocaleDateString('id-ID')}
+                    </td>
+                    <td>
+                      <span
+                        className={`ue-pill ${
+                          w.status === 'completed' ? 'ue-pill-pos' : 'ue-pill-warn'
+                        }`}
+                      >
+                        {w.status === 'completed' ? 'Selesai' : 'Menunggu'}
+                      </span>
+                    </td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      {w.status === 'completed' && w.proofUrl ? (
+                        <a
+                          href={w.proofUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="ue-btn ue-btn-sm"
+                        >
+                          Bukti <ExternalLink size={12} />
+                        </a>
+                      ) : (
+                        <>
+                          <input
+                            type="file"
+                            id={`upload-${w.id}`}
+                            style={{ display: 'none' }}
+                            onChange={(e) => handleUploadProof(e, w.id)}
+                            accept="image/*"
+                          />
+                          <label htmlFor={`upload-${w.id}`} className="ue-btn ue-btn-sm">
+                            <Upload size={12} />
+                            {uploadingId === w.id ? 'Mengunggah…' : 'Unggah'}
+                          </label>
+                        </>
+                      )}
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {withdrawals.length === 0 ? (
-                    <tr>
-                      <td colSpan="7" style={{ textAlign: 'center', padding: '2rem', color: '#6B7280' }}>
-                        Tidak ada riwayat penarikan
-                      </td>
-                    </tr>
-                  ) : withdrawals.map(w => (
-                    <tr key={w.id}>
-                      <td><span style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{w.id}</span></td>
-                      <td>
-                        <strong>{w.agentName || 'Unknown'}</strong><br />
-                        <span style={{ fontSize: '0.75rem', color: '#6B7280' }}>{w.agentId}</span>
-                      </td>
-                      <td>
-                        <strong style={{ display: 'block', color: '#111827' }}>Rp {(w.amount - (w.adminFee || 2500)).toLocaleString('id-ID')}</strong>
-                        <span style={{ fontSize: '0.75rem', color: '#6B7280' }}>Gross: Rp {w.amount.toLocaleString('id-ID')}</span>
-                      </td>
-                      <td>
-                        <strong style={{ display: 'block' }}>{w.paymentMethod}</strong>
-                        <span style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>{w.accountNumber}</span>
-                      </td>
-                      <td>{new Date(w.createdAt).toLocaleDateString('id-ID')}</td>
-                      <td>
-                        <span className={`admin-status-badge ${w.status === 'completed' ? 'success' : 'warning'}`}>
-                          {w.status.toUpperCase()}
-                        </span>
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        {w.status === 'completed' && w.proofUrl ? (
-                          <a href={w.proofUrl} target="_blank" rel="noreferrer" style={{ color: '#2563EB', textDecoration: 'underline', fontSize: '0.85rem', fontWeight: 600 }}>
-                            Lihat Bukti
-                          </a>
-                        ) : (
-                          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
-                            <input 
-                              type="file" 
-                              id={`upload-${w.id}`}
-                              style={{ display: 'none' }} 
-                              onChange={(e) => handleUploadProof(e, w.id)} 
-                              accept="image/*"
-                            />
-                            <label 
-                              htmlFor={`upload-${w.id}`}
-                              className="admin-btn secondary"
-                              style={{ cursor: uploadingId === w.id ? 'wait' : 'pointer', fontSize: '0.8rem', padding: '0.4rem 0.8rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}
-                            >
-                              <Upload size={14} />
-                              {uploadingId === w.id ? 'Mengupload...' : 'Upload Bukti'}
-                            </label>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

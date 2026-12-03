@@ -1,16 +1,24 @@
 'use client';
-import { addPromocode, getPromocodes } from '../../actions/adminActions';
-
 
 import { useState, useEffect } from 'react';
-import { Tag, Plus, X, Edit2 } from 'lucide-react';
+import { Plus, X, RefreshCw } from 'lucide-react';
+import { addPromocode, getPromocodes } from '../../actions/adminActions';
+
+const emptyPromo = {
+  code: '',
+  promoType: 'percentage',
+  discountPercent: '',
+  discountAmount: '',
+  maxDiscountAmount: '',
+  quota: '',
+  assignedEmail: '',
+};
 
 export default function PricingEnginePage() {
   const [promos, setPromos] = useState([]);
   const [loading, setLoading] = useState(true);
-  
-  const [isPromoModalOpen, setIsPromoModalOpen] = useState(false);
-  const [promoFormData, setPromoFormData] = useState({ code: '', promoType: 'percentage', discountPercent: '', discountAmount: '', maxDiscountAmount: '', quota: '', assignedEmail: '' });
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [promoFormData, setPromoFormData] = useState(emptyPromo);
 
   useEffect(() => {
     fetchPricing();
@@ -18,9 +26,8 @@ export default function PricingEnginePage() {
 
   const fetchPricing = async () => {
     setLoading(true);
-
-    const resP = await getPromocodes();
-    if (resP.success) setPromos(resP.data);
+    const res = await getPromocodes();
+    if (res.success) setPromos(res.data);
     setLoading(false);
   };
 
@@ -29,137 +36,242 @@ export default function PricingEnginePage() {
     if (!promoFormData.code) return;
 
     const res = await addPromocode(
-      promoFormData.code, 
-      promoFormData.promoType, 
-      parseInt(promoFormData.discountPercent) || 0, 
-      parseInt(promoFormData.discountAmount) || 0, 
-      parseInt(promoFormData.maxDiscountAmount) || 0, 
-      parseInt(promoFormData.quota) || 1, 
+      promoFormData.code,
+      promoFormData.promoType,
+      parseInt(promoFormData.discountPercent, 10) || 0,
+      parseInt(promoFormData.discountAmount, 10) || 0,
+      parseInt(promoFormData.maxDiscountAmount, 10) || 0,
+      parseInt(promoFormData.quota, 10) || 1,
       promoFormData.assignedEmail || ''
     );
     if (res.success) {
-      setIsPromoModalOpen(false);
-      setPromoFormData({ code: '', promoType: 'percentage', discountPercent: '', discountAmount: '', maxDiscountAmount: '', quota: '', assignedEmail: '' });
+      setIsModalOpen(false);
+      setPromoFormData(emptyPromo);
       fetchPricing();
     } else {
-      alert('Gagal menambah promo: ' + res.error);
+      alert('Gagal: ' + res.error);
     }
   };
 
   return (
-    <div className="admin-page-container relative">
-      <div className="admin-page-header" style={{ marginBottom: '1.5rem' }}>
-        <div className="admin-page-title-section">
-          <div className="admin-breadcrumb">
-            <span className="tag-icon">💰</span> Pricing Engine
-          </div>
-          <h1 className="admin-page-title">Pricing Engine</h1>
-          <p style={{ color: '#6B7280', fontSize: '0.85rem', marginTop: '0.5rem', maxWidth: '600px' }}>
-            Konfigurasi harga dasar, harga fitur tambahan (add-ons), dan manajemen kode promo / diskon.
-          </p>
+    <div className="ue-page">
+      <div className="ue-header">
+        <div>
+          <div className="ue-eyebrow">OPERASIONAL</div>
+          <h1 className="ue-title">Kode Promo</h1>
         </div>
-        <div className="admin-header-actions">
-          <button className="admin-btn primary" onClick={fetchPricing}>
-            <Tag size={14} /> Refresh
+        <div className="ue-actions">
+          <button
+            type="button"
+            className="ue-icon-btn"
+            onClick={fetchPricing}
+            title="Segarkan"
+            disabled={loading}
+          >
+            <RefreshCw size={15} />
+          </button>
+          <button
+            type="button"
+            className="ue-btn ue-btn-primary"
+            onClick={() => setIsModalOpen(true)}
+          >
+            <Plus size={15} /> Promo Baru
           </button>
         </div>
       </div>
-      
-      <div className="admin-dashboard-grid">
 
-        <div className="admin-card rules-card">
-          <div className="card-header">
-            <h3>Kode Promo Aktif</h3>
-            <button className="admin-btn primary-light" onClick={() => setIsPromoModalOpen(true)} style={{padding: '0.3rem 0.6rem'}}>+ Promo</button>
+      <div className="ue-card">
+        {loading ? (
+          <div style={{ padding: '32px', textAlign: 'center', color: '#94A3B8', fontSize: '13px' }}>
+            Memuat…
           </div>
-          <table className="admin-table compact">
-            <thead><tr><th>Kode</th><th>Tipe</th><th>Diskon</th><th>Kuota</th><th>Member (Email)</th></tr></thead>
-            <tbody>
-              {loading ? (
-                <tr><td colSpan="5" style={{textAlign:'center', padding:'1rem'}}>Memuat...</td></tr>
-              ) : promos.map(p => (
-                <tr key={p.id}>
-                  <td><strong>{p.code}</strong></td>
-                  <td>{p.promoType === 'fixed' ? 'Nominal' : p.promoType === 'percentage_capped' ? 'Persen + Max' : 'Persentase'}</td>
-                  <td>
-                    {p.promoType === 'fixed' 
-                      ? `Rp ${(p.discountAmount || 0).toLocaleString('id-ID')}`
-                      : p.promoType === 'percentage_capped'
-                      ? `${p.discountPercent}% (Max Rp ${(p.maxDiscountAmount || 0).toLocaleString('id-ID')})`
-                      : `${p.discountPercent || 0}%`
-                    }
-                  </td>
-                  <td>{p.used}/{p.quota} Terpakai</td>
-                  <td>{p.assignedEmail ? p.assignedEmail : <span style={{color: '#9CA3AF'}}>Umum</span>}</td>
+        ) : promos.length === 0 ? (
+          <div style={{ padding: '32px', textAlign: 'center', color: '#94A3B8', fontSize: '13px' }}>
+            Belum ada kode promo.
+          </div>
+        ) : (
+          <div className="ue-table-wrap">
+            <table className="ue-table">
+              <thead>
+                <tr>
+                  <th>Kode</th>
+                  <th>Skema</th>
+                  <th>Potongan</th>
+                  <th style={{ textAlign: 'right' }}>Pemakaian</th>
+                  <th>Target</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {promos.map((p) => (
+                  <tr key={p.id}>
+                    <td>
+                      <strong className="ue-mono" style={{ fontSize: '13px' }}>
+                        {p.code}
+                      </strong>
+                    </td>
+                    <td>
+                      <span className="ue-pill ue-pill-neutral">
+                        {p.promoType === 'fixed'
+                          ? 'Nominal'
+                          : p.promoType === 'percentage_capped'
+                          ? 'Persen + Batas'
+                          : 'Persentase'}
+                      </span>
+                    </td>
+                    <td className="ue-num" style={{ fontWeight: 600 }}>
+                      {p.promoType === 'fixed'
+                        ? `Rp ${(p.discountAmount || 0).toLocaleString('id-ID')}`
+                        : p.promoType === 'percentage_capped'
+                        ? `${p.discountPercent}% (Maks Rp ${(p.maxDiscountAmount || 0).toLocaleString('id-ID')})`
+                        : `${p.discountPercent || 0}%`}
+                    </td>
+                    <td className="ue-num" style={{ textAlign: 'right', color: '#334155' }}>
+                      {p.used || 0} / {p.quota}
+                    </td>
+                    <td style={{ color: p.assignedEmail ? '#0F172A' : '#94A3B8', fontSize: '12.5px' }}>
+                      {p.assignedEmail || 'Publik'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
-      {/* PROMO MODAL */}
-      {isPromoModalOpen && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', 
-          backgroundColor: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100
-        }}>
-          <div style={{ background: '#FFF', borderRadius: '12px', padding: '2rem', width: '400px', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 600 }}>Tambah Kode Promo</h3>
-              <button onClick={() => setIsPromoModalOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}><X size={20} color="#6B7280" /></button>
+      {isModalOpen && (
+        <div className="ue-modal-backdrop">
+          <div className="ue-modal" style={{ maxWidth: '420px' }}>
+            <div className="ue-modal-head">
+              <h3 className="ue-modal-title">Promo Baru</h3>
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="ue-icon-btn"
+                style={{ width: '32px', height: '32px' }}
+              >
+                <X size={15} />
+              </button>
             </div>
-            <form onSubmit={handleAddPromo} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Kode Promo</label>
-                <input type="text" value={promoFormData.code} onChange={(e) => setPromoFormData({...promoFormData, code: e.target.value.toUpperCase()})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="Contoh: DISKON10" required />
+            <form onSubmit={handleAddPromo} className="ue-modal-body">
+              <div className="ue-field">
+                <label>Kode</label>
+                <input
+                  type="text"
+                  className="ue-input ue-mono"
+                  value={promoFormData.code}
+                  onChange={(e) =>
+                    setPromoFormData({ ...promoFormData, code: e.target.value.toUpperCase() })
+                  }
+                  placeholder="DISKON20"
+                  required
+                />
               </div>
-              
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Tipe Promo</label>
-                <select value={promoFormData.promoType} onChange={(e) => setPromoFormData({...promoFormData, promoType: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} required>
-                  <option value="percentage">Diskon Persentase (%)</option>
-                  <option value="fixed">Diskon Nominal (Rp)</option>
-                  <option value="percentage_capped">Persentase dengan Maksimal (Rp)</option>
+
+              <div className="ue-field">
+                <label>Tipe Potongan</label>
+                <select
+                  className="ue-select"
+                  value={promoFormData.promoType}
+                  onChange={(e) => setPromoFormData({ ...promoFormData, promoType: e.target.value })}
+                >
+                  <option value="percentage">Persentase (%)</option>
+                  <option value="fixed">Nominal (Rp)</option>
+                  <option value="percentage_capped">Persentase + Maksimal (Rp)</option>
                 </select>
               </div>
 
-              {(promoFormData.promoType === 'percentage' || promoFormData.promoType === 'percentage_capped') && (
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Diskon (%)</label>
-                  <input type="number" value={promoFormData.discountPercent} onChange={(e) => setPromoFormData({...promoFormData, discountPercent: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="Contoh: 10" max="100" min="1" required />
+              {(promoFormData.promoType === 'percentage' ||
+                promoFormData.promoType === 'percentage_capped') && (
+                <div className="ue-field">
+                  <label>Persentase (%)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="100"
+                    className="ue-input ue-num"
+                    value={promoFormData.discountPercent}
+                    onChange={(e) =>
+                      setPromoFormData({ ...promoFormData, discountPercent: e.target.value })
+                    }
+                    placeholder="20"
+                    required
+                  />
                 </div>
               )}
 
               {promoFormData.promoType === 'fixed' && (
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Nominal Diskon (Rp)</label>
-                  <input type="number" value={promoFormData.discountAmount} onChange={(e) => setPromoFormData({...promoFormData, discountAmount: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="Contoh: 50000" min="1" required />
+                <div className="ue-field">
+                  <label>Nominal Diskon (Rp)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    className="ue-input ue-num"
+                    value={promoFormData.discountAmount}
+                    onChange={(e) =>
+                      setPromoFormData({ ...promoFormData, discountAmount: e.target.value })
+                    }
+                    placeholder="50000"
+                    required
+                  />
                 </div>
               )}
 
               {promoFormData.promoType === 'percentage_capped' && (
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Maksimal Diskon (Rp)</label>
-                  <input type="number" value={promoFormData.maxDiscountAmount} onChange={(e) => setPromoFormData({...promoFormData, maxDiscountAmount: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="Contoh: 100000" min="1" required />
+                <div className="ue-field">
+                  <label>Batas Maksimal (Rp)</label>
+                  <input
+                    type="number"
+                    min="1"
+                    className="ue-input ue-num"
+                    value={promoFormData.maxDiscountAmount}
+                    onChange={(e) =>
+                      setPromoFormData({ ...promoFormData, maxDiscountAmount: e.target.value })
+                    }
+                    placeholder="100000"
+                    required
+                  />
                 </div>
               )}
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Kuota Maksimal</label>
-                <input type="number" value={promoFormData.quota} onChange={(e) => setPromoFormData({...promoFormData, quota: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="Contoh: 50" required />
+
+              <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: '10px' }}>
+                <div className="ue-field">
+                  <label>Kuota</label>
+                  <input
+                    type="number"
+                    min="1"
+                    className="ue-input ue-num"
+                    value={promoFormData.quota}
+                    onChange={(e) => setPromoFormData({ ...promoFormData, quota: e.target.value })}
+                    placeholder="50"
+                    required
+                  />
+                </div>
+                <div className="ue-field">
+                  <label>Email Khusus (Opsional)</label>
+                  <input
+                    type="email"
+                    className="ue-input"
+                    value={promoFormData.assignedEmail}
+                    onChange={(e) =>
+                      setPromoFormData({ ...promoFormData, assignedEmail: e.target.value })
+                    }
+                    placeholder="Publik jika kosong"
+                  />
+                </div>
               </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Berikan ke Email Member (Opsional)</label>
-                <input type="email" value={promoFormData.assignedEmail || ''} onChange={(e) => setPromoFormData({...promoFormData, assignedEmail: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="email.pelanggan@gmail.com" />
-              </div>
-              <button type="submit" className="admin-btn primary" style={{ padding: '0.75rem', justifyContent: 'center', marginTop: '1rem', width: '100%' }}>Simpan Promo</button>
+
+              <button
+                type="submit"
+                className="ue-btn ue-btn-primary"
+                style={{ width: '100%', height: '42px', marginTop: '4px' }}
+              >
+                Simpan Promo
+              </button>
             </form>
           </div>
         </div>
       )}
-
-
     </div>
   );
 }

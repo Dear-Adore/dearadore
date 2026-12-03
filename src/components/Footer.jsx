@@ -5,8 +5,13 @@ import { usePathname } from 'next/navigation';
 export default function Footer() {
   const pathname = usePathname();
 
-  // Hide footer on buat-undangan page
-  if (pathname && pathname.startsWith('/buat-undangan')) {
+  // Hide footer on workspace routes (/buat-undangan, /admin, /sales)
+  if (
+    pathname &&
+    (pathname.startsWith('/buat-undangan') ||
+      pathname.startsWith('/admin') ||
+      pathname.startsWith('/sales'))
+  ) {
     return null;
   }
 

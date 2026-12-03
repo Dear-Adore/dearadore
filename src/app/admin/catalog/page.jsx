@@ -1,52 +1,54 @@
 'use client';
+
+import { useState, useEffect, useMemo } from 'react';
+import { Plus, X, Edit2, Trash2, RefreshCw, Search, ExternalLink } from 'lucide-react';
 import { addProduct, updateProduct, getProducts, deleteProduct } from '../../actions/adminActions';
-
-
-import { useState, useEffect } from 'react';
-import { Layers, Plus, X, Edit2, Trash2 } from 'lucide-react';
 import { colorOptions } from '../../../data/katalogData';
 import { AdoreCache } from '../../../lib/adoreCache';
 
-const GLOBAL_FEATURES = ['Video', 'Countdown Timer', 'Dress Code', 'Gallery', 'Amplop Digital', 'Menu Selection', 'Live Streaming', 'QR Code Check-in', 'Custom Domain .com'];
+const GLOBAL_FEATURES = [
+  'Video',
+  'Countdown Timer',
+  'Dress Code',
+  'Gallery',
+  'Amplop Digital',
+  'Menu Selection',
+  'Live Streaming',
+  'QR Code Check-in',
+  'Custom Domain .com',
+];
 
 const AVAILABLE_TAGS = ['Wedding', 'Birthday', 'Pawiwahan', 'Mepandes', 'Ceremony'];
+
+const TIER_PRICES = {
+  Basic: 127000,
+  Premium: 199000,
+  Exclusive: 255000,
+};
+
+const emptyProductForm = {
+  id: '',
+  status: 'Aktif',
+  name: '',
+  category: 'Basic',
+  price: 127000,
+  previewImage: '',
+  videoUrl: '',
+  previewUrl: '',
+  features: [],
+  tags: [],
+  colors: [],
+};
 
 export default function CatalogManagerPage() {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
-  
+  const [searchQuery, setSearchQuery] = useState('');
+  const [tierFilter, setTierFilter] = useState('all');
+
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [formData, setFormData] = useState({ name: '', category: 'Basic', price: 127000, previewImage: '', videoUrl: '', previewUrl: '', features: [], tags: [], colors: [] });
-
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [editFormData, setEditFormData] = useState({ id: '', status: '', name: '', category: '', price: '', previewImage: '', videoUrl: '', previewUrl: '', features: [], tags: [], colors: [] });
-
-  const toggleEditFeature = (feature) => {
-    setEditFormData(prev => ({
-      ...prev,
-      features: prev.features.includes(feature)
-        ? prev.features.filter(f => f !== feature)
-        : [...prev.features, feature]
-    }));
-  };
-
-  const toggleFeature = (feature) => {
-    setFormData(prev => ({
-      ...prev,
-      features: prev.features.includes(feature)
-        ? prev.features.filter(f => f !== feature)
-        : [...prev.features, feature]
-    }));
-  };
-
-  const toggleArrayItem = (setter, field, item) => {
-    setter(prev => ({
-      ...prev,
-      [field]: prev[field].includes(item)
-        ? prev[field].filter(i => i !== item)
-        : [...prev[field], item]
-    }));
-  };
+  const [isSaving, setIsSaving] = useState(false);
+  const [formData, setFormData] = useState(emptyProductForm);
 
   useEffect(() => {
     fetchProducts();
@@ -54,369 +56,414 @@ export default function CatalogManagerPage() {
 
   const fetchProducts = async () => {
     setLoading(true);
- const res = await getProducts();
+    const res = await getProducts();
     if (res.success) setProducts(res.data);
     setLoading(false);
   };
 
-  const handleDeleteProduct = async (id, name) => {
-    if (!confirm(`Apakah Anda yakin ingin menghapus produk "${name}"?`)) return;
-    
+  const filteredProducts = useMemo(() => {
+    return products.filter((p) => {
+      if (tierFilter !== 'all' && p.category !== tierFilter) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        return (
+          (p.name || '').toLowerCase().includes(q) ||
+          (p.tags || []).some((t) => t.toLowerCase().includes(q))
+        );
+      }
+      return true;
+    });
+  }, [products, tierFilter, searchQuery]);
 
-    const res = await deleteProduct(id);
-    if (res.success) {
-      AdoreCache.clear('katalog_products_v2');
-      fetchProducts();
-    } else {
-      alert('Gagal menghapus produk: ' + res.error);
-    }
+  const toggleItem = (field, item) => {
+    setFormData((prev) => ({
+      ...prev,
+      [field]: prev[field].includes(item)
+        ? prev[field].filter((i) => i !== item)
+        : [...prev[field], item],
+    }));
   };
 
-  const handleAddProduct = async (e) => {
-    e.preventDefault();
-    if (!formData.name || !formData.price) return;
-
-    
-    const res = await addProduct(
-      formData.name, formData.category, parseInt(formData.price),
-      formData.previewImage, formData.videoUrl, formData.previewUrl, formData.features, formData.tags, formData.colors
-    );
-    
-    if (res.success) {
-      AdoreCache.clear('katalog_products_v2');
-      setIsModalOpen(false);
-      setFormData({ name: '', category: 'Basic', price: 127000, previewImage: '', videoUrl: '', previewUrl: '', features: [], tags: [], colors: [] });
-      fetchProducts();
-    } else {
-      alert('Gagal menambah produk: ' + res.error);
-    }
+  const openAddModal = () => {
+    setFormData(emptyProductForm);
+    setIsModalOpen(true);
   };
 
-  const openEditProduct = (p) => {
-    setEditFormData({ 
-      id: p.id, 
-      status: p.status, 
-      name: p.name,
+  const openEditModal = (p) => {
+    setFormData({
+      id: p.id,
+      status: p.status || 'Aktif',
+      name: p.name || '',
       category: p.category || 'Basic',
-      price: p.price || '',
+      price: p.price ?? TIER_PRICES[p.category] ?? 127000,
       previewImage: p.previewImage || '',
       videoUrl: p.videoUrl || '',
       previewUrl: p.previewUrl || '',
       features: p.features || [],
       tags: p.tags || [],
-      colors: p.colors || []
+      colors: p.colors || [],
     });
-    setIsEditModalOpen(true);
+    setIsModalOpen(true);
   };
 
-  const handleEditProduct = async (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
+    if (!formData.name) return;
 
-    const res = await updateProduct(
-      editFormData.id, 
-      editFormData.name, 
-      editFormData.category, 
-      parseInt(editFormData.price) || 0,
-      editFormData.status,
-      editFormData.previewImage, 
-      editFormData.videoUrl,
-      editFormData.previewUrl,
-      editFormData.features, 
-      editFormData.tags,
-      editFormData.colors
-    );
+    setIsSaving(true);
+    const res = formData.id
+      ? await updateProduct(
+          formData.id,
+          formData.name,
+          formData.category,
+          parseInt(formData.price, 10) || 0,
+          formData.status,
+          formData.previewImage,
+          formData.videoUrl,
+          formData.previewUrl,
+          formData.features,
+          formData.tags,
+          formData.colors
+        )
+      : await addProduct(
+          formData.name,
+          formData.category,
+          parseInt(formData.price, 10) || 0,
+          formData.previewImage,
+          formData.videoUrl,
+          formData.previewUrl,
+          formData.features,
+          formData.tags,
+          formData.colors
+        );
+    setIsSaving(false);
+
     if (res.success) {
       AdoreCache.clear('katalog_products_v2');
-      setIsEditModalOpen(false);
+      setIsModalOpen(false);
       fetchProducts();
     } else {
-      alert('Gagal update produk: ' + res.error);
+      alert('Gagal menyimpan: ' + res.error);
+    }
+  };
+
+  const handleDelete = async (id, name) => {
+    if (!confirm(`Hapus produk "${name}"?`)) return;
+    const res = await deleteProduct(id);
+    if (res.success) {
+      AdoreCache.clear('katalog_products_v2');
+      fetchProducts();
+    } else {
+      alert('Gagal menghapus: ' + res.error);
     }
   };
 
   return (
-    <div className="admin-page-container relative">
-      <div className="admin-page-header" style={{ marginBottom: '1.5rem' }}>
-        <div className="admin-page-title-section">
-          <div className="admin-breadcrumb">
-            <span className="tag-icon">🛍️</span> Catalog Manager
-          </div>
-          <h1 className="admin-page-title">Catalog Manager</h1>
-          <p style={{ color: '#6B7280', fontSize: '0.85rem', marginTop: '0.5rem', maxWidth: '600px' }}>
-            Atur daftar undangan (tambah, edit, hapus), kelola kategori acara, dan perbarui gambar/demo.
-          </p>
+    <div className="ue-page">
+      {/* HEADER */}
+      <div className="ue-header">
+        <div>
+          <div className="ue-eyebrow">OPERASIONAL</div>
+          <h1 className="ue-title">Katalog Tema</h1>
         </div>
-        <div className="admin-header-actions">
-          <button className="admin-btn primary" onClick={fetchProducts}>
-            <Layers size={14} /> Refresh
+        <div className="ue-actions">
+          <button
+            type="button"
+            className="ue-icon-btn"
+            onClick={fetchProducts}
+            title="Segarkan"
+            disabled={loading}
+          >
+            <RefreshCw size={15} />
+          </button>
+          <button type="button" className="ue-btn ue-btn-primary" onClick={openAddModal}>
+            <Plus size={15} /> Tema Baru
           </button>
         </div>
-      </div>
-      
-      <div className="admin-card product-table-card">
-        <div className="card-header">
-          <h3>Daftar Produk (Katalog)</h3>
-          <button className="admin-btn primary" onClick={() => setIsModalOpen(true)}>
-            <Plus size={14}/> Tambah Produk
-          </button>
-        </div>
-        <table className="admin-table">
-          <thead><tr><th>Produk</th><th>Kategori</th><th>Harga</th><th>Status</th><th>Aksi</th></tr></thead>
-          <tbody>
-            {loading ? (
-              <tr><td colSpan="5" style={{textAlign:'center', padding: '1rem'}}>Memuat...</td></tr>
-            ) : products.map(p => (
-              <tr key={p.id}>
-                <td><strong>{p.name}</strong><br/><span style={{fontSize:'0.7rem', color:'#6B7280'}}>{p.id.slice(0,8)}</span></td>
-                <td>{p.category}</td>
-                <td>Rp {p.price.toLocaleString('id-ID')}</td>
-                <td><span className={`badge ${p.status === 'Aktif' ? 'green' : 'yellow'}`}>{p.status}</span></td>
-                <td>
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
-                    <button className="admin-btn secondary" onClick={() => openEditProduct(p)} style={{padding: '0.3rem 0.5rem'}}>
-                      <Edit2 size={12} style={{marginRight: '0.2rem'}}/> Edit
-                    </button>
-                    <button onClick={() => handleDeleteProduct(p.id, p.name)} style={{padding: '0.3rem 0.5rem', background: '#FEE2E2', color: '#EF4444', border: '1px solid #FCA5A5', borderRadius: '6px', display: 'flex', alignItems: 'center', cursor: 'pointer', fontSize: '0.75rem'}}>
-                      <Trash2 size={12} style={{marginRight: '0.2rem'}}/> Hapus
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
       </div>
 
-      {/* ADD PRODUCT MODAL */}
+      {/* TOOLBAR */}
+      <div className="ue-toolbar">
+        <div className="ue-tabs">
+          {['all', 'Basic', 'Premium', 'Exclusive'].map((tier) => (
+            <button
+              key={tier}
+              type="button"
+              onClick={() => setTierFilter(tier)}
+              className={`ue-tab ${tierFilter === tier ? 'active' : ''}`}
+            >
+              {tier === 'all' ? 'Semua' : tier}
+            </button>
+          ))}
+        </div>
+
+        <div className="ue-search-pill">
+          <Search size={15} color="#64748B" />
+          <input
+            type="text"
+            placeholder="Cari tema atau tag..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94A3B8', display: 'flex' }}
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* TABLE */}
+      <div className="ue-card">
+        {loading ? (
+          <div style={{ padding: '32px', textAlign: 'center', color: '#94A3B8', fontSize: '13px' }}>
+            Memuat…
+          </div>
+        ) : filteredProducts.length === 0 ? (
+          <div style={{ padding: '32px', textAlign: 'center', color: '#94A3B8', fontSize: '13px' }}>
+            Tidak ada tema.
+          </div>
+        ) : (
+          <div className="ue-table-wrap">
+            <table className="ue-table">
+              <thead>
+                <tr>
+                  <th>Tema</th>
+                  <th>Tier</th>
+                  <th>Tag</th>
+                  <th style={{ textAlign: 'right' }}>Harga Web</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredProducts.map((p) => (
+                  <tr key={p.id}>
+                    <td>
+                      <div style={{ fontWeight: 600, color: '#0F172A' }}>{p.name}</div>
+                      <div className="ue-mono" style={{ fontSize: '11px', color: '#94A3B8' }}>
+                        {p.id.slice(0, 8)}
+                      </div>
+                    </td>
+                    <td>
+                      <span className="ue-pill ue-pill-neutral">{p.category}</span>
+                    </td>
+                    <td>
+                      <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                        {(p.tags || []).length > 0 ? (
+                          p.tags.map((t) => (
+                            <span
+                              key={t}
+                              style={{
+                                fontSize: '11px',
+                                color: '#475569',
+                                background: '#F8FAFC',
+                                border: '1px solid #E2E8F0',
+                                borderRadius: '6px',
+                                padding: '1px 6px',
+                              }}
+                            >
+                              {t}
+                            </span>
+                          ))
+                        ) : (
+                          <span style={{ color: '#94A3B8', fontSize: '12px' }}>—</span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="ue-num" style={{ textAlign: 'right', fontWeight: 600 }}>
+                      Rp {Number(p.price || 0).toLocaleString('id-ID')}
+                    </td>
+                    <td>
+                      <span
+                        className={`ue-pill ${
+                          p.status === 'Aktif' ? 'ue-pill-pos' : 'ue-pill-neutral'
+                        }`}
+                      >
+                        {p.status}
+                      </span>
+                    </td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                        {p.previewUrl && (
+                          <a
+                            href={p.previewUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="ue-icon-btn"
+                            style={{ width: '31px', height: '31px' }}
+                            title="Buka Demo"
+                          >
+                            <ExternalLink size={13} />
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(p)}
+                          className="ue-btn ue-btn-sm"
+                        >
+                          <Edit2 size={12} /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(p.id, p.name)}
+                          className="ue-icon-btn"
+                          style={{ width: '31px', height: '31px', color: '#991B1B' }}
+                          title="Hapus"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* UNIFIED ADD / EDIT MODAL */}
       {isModalOpen && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', 
-          backgroundColor: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100, overflowY: 'auto', padding: '2rem'
-        }}>
-          <div style={{ background: '#FFF', borderRadius: '12px', padding: '2rem', width: '500px', maxWidth: '100%', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)', maxHeight: '90vh', overflowY: 'auto' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 600 }}>Tambah Produk Baru</h3>
-              <button onClick={() => setIsModalOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}><X size={20} color="#6B7280" /></button>
+        <div className="ue-modal-backdrop">
+          <div className="ue-modal">
+            <div className="ue-modal-head">
+              <h3 className="ue-modal-title">
+                {formData.id ? `Edit ${formData.name}` : 'Tema Baru'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="ue-icon-btn"
+                style={{ width: '32px', height: '32px' }}
+              >
+                <X size={15} />
+              </button>
             </div>
-            <form onSubmit={handleAddProduct} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Nama Tema</label>
-                <input type="text" value={formData.name} onChange={(e) => setFormData({...formData, name: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="Contoh: Royal Elegance" required />
+
+            <form onSubmit={handleSave} className="ue-modal-body">
+              <div style={{ display: 'grid', gridTemplateColumns: formData.id ? '1fr 130px' : '1fr', gap: '10px' }}>
+                <div className="ue-field">
+                  <label>Nama Tema</label>
+                  <input
+                    type="text"
+                    className="ue-input"
+                    value={formData.name}
+                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                    placeholder="Royal Elegance"
+                    required
+                  />
+                </div>
+                {formData.id && (
+                  <div className="ue-field">
+                    <label>Status</label>
+                    <select
+                      className="ue-select"
+                      value={formData.status}
+                      onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+                    >
+                      <option value="Aktif">Aktif</option>
+                      <option value="Draft">Draft</option>
+                      <option value="Arsip">Arsip</option>
+                    </select>
+                  </div>
+                )}
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1rem' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Kategori (Menentukan Harga)</label>
-                  <select value={formData.category} onChange={(e) => {
+
+              <div className="ue-field">
+                <label>Tier & Harga Web</label>
+                <select
+                  className="ue-select"
+                  value={formData.category}
+                  onChange={(e) => {
                     const cat = e.target.value;
-                    let pr = 127000;
-                    if (cat === 'Premium') pr = 199000;
-                    if (cat === 'Exclusive') pr = 255000;
-                    setFormData({...formData, category: cat, price: pr});
-                  }} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB', background: '#FFF' }}>
-                    <option value="Basic">Basic (Rp 127.000)</option>
-                    <option value="Premium">Premium (Rp 199.000)</option>
-                    <option value="Exclusive">Exclusive (Rp 255.000)</option>
-                  </select>
-                </div>
-              </div>
-              
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.25rem', fontWeight: 500 }}>Gambar Thumbnail (URL)</label>
-                <p style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.5rem', lineHeight: '1.4' }}>
-                  Media ini akan digunakan sebagai thumbnail di halaman <b>Katalog utama</b>. Disarankan format gambar potret (Format: JPG, PNG, WebP).
-                </p>
-                <input type="url" value={formData.previewImage} onChange={(e) => setFormData({...formData, previewImage: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="https://contoh.com/gambar.jpg" />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.25rem', fontWeight: 500 }}>Video Mockup iPhone (URL) - Opsional</label>
-                <p style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.5rem', lineHeight: '1.4' }}>
-                  Video ini akan ditampilkan di dalam <b>mockup iPhone</b> pada halaman Detail Undangan. Kosongkan jika ingin menggunakan gambar thumbnail sebagai pengganti.
-                </p>
-                <input type="url" value={formData.videoUrl} onChange={(e) => setFormData({...formData, videoUrl: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="https://contoh.com/video.mp4" />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.25rem', fontWeight: 500 }}>Link Preview (URL Live)</label>
-                <p style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.5rem', lineHeight: '1.4' }}>
-                  Tautan menuju demo live undangan. Akan diarahkan ketika pengunjung mengklik tombol <b>Lihat Detail Produk</b>.
-                </p>
-                <input type="url" value={formData.previewUrl} onChange={(e) => setFormData({...formData, previewUrl: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="https://contoh.dearadore.site" />
-              </div>
-              
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Tag Produk</label>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.25rem' }}>
-                  {AVAILABLE_TAGS.map(tag => (
-                    <label key={tag} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', background: '#F3F4F6', padding: '0.4rem 0.6rem', borderRadius: '6px', cursor: 'pointer', border: formData.tags.includes(tag) ? '1px solid #111827' : '1px solid transparent' }}>
-                      <input 
-                        type="checkbox" 
-                        checked={formData.tags.includes(tag)} 
-                        onChange={() => toggleArrayItem(setFormData, 'tags', tag)}
-                        style={{ margin: 0 }}
-                      />
-                      {tag}
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Warna Produk</label>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.25rem' }}>
-                  {colorOptions.map(option => {
-                    const isSelected = formData.colors.includes(option.key);
-                    return (
-                      <button
-                        key={option.key}
-                        type="button"
-                        title={option.label}
-                        onClick={() => toggleArrayItem(setFormData, 'colors', option.key)}
-                        style={{
-                          width: '24px',
-                          height: '24px',
-                          borderRadius: '50%',
-                          background: option.hex,
-                          border: isSelected ? '2px solid #111827' : '1px solid #E5E7EB',
-                          cursor: 'pointer',
-                          boxShadow: isSelected ? '0 0 0 2px #FFFFFF inset' : 'none',
-                          padding: 0
-                        }}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Fitur yang Tersedia</label>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.25rem' }}>
-                  {GLOBAL_FEATURES.map(feat => (
-                    <label key={feat} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', background: '#F3F4F6', padding: '0.4rem 0.6rem', borderRadius: '6px', cursor: 'pointer', border: formData.features.includes(feat) ? '1px solid #111827' : '1px solid transparent' }}>
-                      <input 
-                        type="checkbox" 
-                        checked={formData.features.includes(feat)} 
-                        onChange={() => toggleFeature(feat)}
-                        style={{ margin: 0 }}
-                      />
-                      {feat}
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <button type="submit" className="admin-btn primary" style={{ padding: '0.75rem', justifyContent: 'center', marginTop: '1rem', width: '100%' }}>Simpan Produk</button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* EDIT PRODUCT MODAL */}
-      {isEditModalOpen && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', 
-          backgroundColor: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100
-        }}>
-          <div style={{ background: '#FFF', borderRadius: '12px', padding: '2rem', width: '500px', maxWidth: '90%', maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 600 }}>Edit Produk: {editFormData.name}</h3>
-              <button onClick={() => setIsEditModalOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}><X size={20} color="#6B7280" /></button>
-            </div>
-            <form onSubmit={handleEditProduct} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Nama Produk</label>
-                <input type="text" value={editFormData.name} onChange={(e) => setEditFormData({...editFormData, name: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="Contoh: Royal Elegance" required />
-              </div>
-              
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '1rem' }}>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Kategori (Menentukan Harga)</label>
-                  <select value={editFormData.category} onChange={(e) => {
-                    const cat = e.target.value;
-                    let pr = 127000;
-                    if (cat === 'Premium') pr = 199000;
-                    if (cat === 'Exclusive') pr = 255000;
-                    setEditFormData({...editFormData, category: cat, price: pr});
-                  }} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB', background: '#FFF' }}>
-                    <option value="Basic">Basic (Rp 127.000)</option>
-                    <option value="Premium">Premium (Rp 199.000)</option>
-                    <option value="Exclusive">Exclusive (Rp 255.000)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Status Visibilitas</label>
-                <select value={editFormData.status} onChange={(e) => setEditFormData({...editFormData, status: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB', background: '#FFF' }}>
-                  <option value="Aktif">Aktif (Tampil di Katalog)</option>
-                  <option value="Draft">Draft (Disembunyikan)</option>
-                  <option value="Arsip">Diarsipkan</option>
+                    setFormData({ ...formData, category: cat, price: TIER_PRICES[cat] || 127000 });
+                  }}
+                >
+                  <option value="Basic">Basic (Rp 127.000)</option>
+                  <option value="Premium">Premium (Rp 199.000)</option>
+                  <option value="Exclusive">Exclusive (Rp 255.000)</option>
                 </select>
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.25rem', fontWeight: 500 }}>Gambar Thumbnail (URL)</label>
-                <p style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.5rem', lineHeight: '1.4' }}>
-                  Media ini akan digunakan sebagai thumbnail di halaman <b>Katalog utama</b>. Disarankan format gambar potret (Format: JPG, PNG, WebP).
-                </p>
-                <input type="url" value={editFormData.previewImage} onChange={(e) => setEditFormData({...editFormData, previewImage: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="https://contoh.com/gambar.jpg" />
+              <div className="ue-field">
+                <label>URL Thumbnail</label>
+                <input
+                  type="url"
+                  className="ue-input"
+                  value={formData.previewImage}
+                  onChange={(e) => setFormData({ ...formData, previewImage: e.target.value })}
+                  placeholder="https://..."
+                />
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.25rem', fontWeight: 500 }}>Video Mockup iPhone (URL) - Opsional</label>
-                <p style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.5rem', lineHeight: '1.4' }}>
-                  Video ini akan ditampilkan di dalam <b>mockup iPhone</b> pada halaman Detail Undangan. Kosongkan jika ingin menggunakan gambar thumbnail sebagai pengganti.
-                </p>
-                <input type="url" value={editFormData.videoUrl} onChange={(e) => setEditFormData({...editFormData, videoUrl: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="https://contoh.com/video.mp4" />
-              </div>
-
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.25rem', fontWeight: 500 }}>Link Preview (URL Live)</label>
-                <p style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.5rem', lineHeight: '1.4' }}>
-                  Tautan menuju demo live undangan. Akan diarahkan ketika pengunjung mengklik tombol <b>Lihat Detail Produk</b>.
-                </p>
-                <input type="url" value={editFormData.previewUrl} onChange={(e) => setEditFormData({...editFormData, previewUrl: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="https://contoh.dearadore.site" />
-              </div>
-              
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Tag Produk</label>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.25rem' }}>
-                  {AVAILABLE_TAGS.map(tag => (
-                    <label key={tag} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', background: '#F3F4F6', padding: '0.4rem 0.6rem', borderRadius: '6px', cursor: 'pointer', border: editFormData.tags.includes(tag) ? '1px solid #111827' : '1px solid transparent' }}>
-                      <input 
-                        type="checkbox" 
-                        checked={editFormData.tags.includes(tag)} 
-                        onChange={() => toggleArrayItem(setEditFormData, 'tags', tag)}
-                        style={{ margin: 0 }}
-                      />
-                      {tag}
-                    </label>
-                  ))}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <div className="ue-field">
+                  <label>URL Video Mockup (Opsional)</label>
+                  <input
+                    type="url"
+                    className="ue-input"
+                    value={formData.videoUrl}
+                    onChange={(e) => setFormData({ ...formData, videoUrl: e.target.value })}
+                    placeholder="https://..."
+                  />
+                </div>
+                <div className="ue-field">
+                  <label>URL Demo Live</label>
+                  <input
+                    type="url"
+                    className="ue-input"
+                    value={formData.previewUrl}
+                    onChange={(e) => setFormData({ ...formData, previewUrl: e.target.value })}
+                    placeholder="https://..."
+                  />
                 </div>
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Warna Produk</label>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.25rem' }}>
-                  {colorOptions.map(option => {
-                    const isSelected = editFormData.colors.includes(option.key);
+              <div className="ue-field">
+                <label>Tag Acara</label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                  {AVAILABLE_TAGS.map((tag) => {
+                    const active = formData.tags.includes(tag);
                     return (
                       <button
-                        key={option.key}
+                        key={tag}
                         type="button"
-                        title={option.label}
-                        onClick={() => toggleArrayItem(setEditFormData, 'colors', option.key)}
+                        onClick={() => toggleItem('tags', tag)}
+                        className={`ue-btn ue-btn-sm ${active ? 'ue-btn-primary' : ''}`}
+                      >
+                        {tag}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="ue-field">
+                <label>Warna</label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                  {colorOptions.map((opt) => {
+                    const active = formData.colors.includes(opt.key);
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        title={opt.label}
+                        onClick={() => toggleItem('colors', opt.key)}
                         style={{
                           width: '24px',
                           height: '24px',
                           borderRadius: '50%',
-                          background: option.hex,
-                          border: isSelected ? '2px solid #111827' : '1px solid #E5E7EB',
+                          background: opt.hex,
+                          border: active ? '2px solid #0F172A' : '1px solid #CBD5E1',
+                          outline: active ? '2px solid #FFFFFF' : 'none',
+                          outlineOffset: '-4px',
                           cursor: 'pointer',
-                          boxShadow: isSelected ? '0 0 0 2px #FFFFFF inset' : 'none',
-                          padding: 0
+                          padding: 0,
                         }}
                       />
                     );
@@ -424,24 +471,33 @@ export default function CatalogManagerPage() {
                 </div>
               </div>
 
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Fitur yang Tersedia</label>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.25rem' }}>
-                  {GLOBAL_FEATURES.map(feat => (
-                    <label key={feat} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.8rem', background: '#F3F4F6', padding: '0.4rem 0.6rem', borderRadius: '6px', cursor: 'pointer', border: editFormData.features.includes(feat) ? '1px solid #111827' : '1px solid transparent' }}>
-                      <input 
-                        type="checkbox" 
-                        checked={editFormData.features.includes(feat)} 
-                        onChange={() => toggleEditFeature(feat)}
-                        style={{ margin: 0 }}
-                      />
-                      {feat}
-                    </label>
-                  ))}
+              <div className="ue-field">
+                <label>Fitur Tema</label>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                  {GLOBAL_FEATURES.map((feat) => {
+                    const active = formData.features.includes(feat);
+                    return (
+                      <button
+                        key={feat}
+                        type="button"
+                        onClick={() => toggleItem('features', feat)}
+                        className={`ue-btn ue-btn-sm ${active ? 'ue-btn-primary' : ''}`}
+                      >
+                        {feat}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              <button type="submit" className="admin-btn primary" style={{ padding: '0.75rem', justifyContent: 'center', marginTop: '1rem', width: '100%' }}>Simpan Perubahan</button>
+              <button
+                type="submit"
+                disabled={isSaving}
+                className="ue-btn ue-btn-primary"
+                style={{ width: '100%', height: '42px', marginTop: '4px' }}
+              >
+                {isSaving ? 'Menyimpan…' : 'Simpan Tema'}
+              </button>
             </form>
           </div>
         </div>

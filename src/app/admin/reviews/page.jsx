@@ -1,9 +1,8 @@
 'use client';
-import { getReviews, updateReviewStatus } from '../../actions/adminActions';
-
 
 import { useState, useEffect } from 'react';
-import { Star } from 'lucide-react';
+import { RefreshCw, Check, X } from 'lucide-react';
+import { getReviews, updateReviewStatus } from '../../actions/adminActions';
 
 export default function ReviewAndTestimonialsPage() {
   const [reviews, setReviews] = useState([]);
@@ -15,61 +14,115 @@ export default function ReviewAndTestimonialsPage() {
 
   const fetchReviews = async () => {
     setLoading(true);
-
     const res = await getReviews();
     if (res.success) setReviews(res.data);
     setLoading(false);
   };
 
   const handleStatusChange = async (id, status) => {
-
     await updateReviewStatus(id, status);
     fetchReviews();
   };
 
   return (
-    <div className="admin-page-container">
-      <div className="admin-page-header" style={{ marginBottom: '1.5rem' }}>
-        <div className="admin-page-title-section">
-          <div className="admin-breadcrumb">
-            <span className="tag-icon">⭐</span> Review & Testimonials
-          </div>
-          <h1 className="admin-page-title">Review & Testimonials</h1>
-          <p style={{ color: '#6B7280', fontSize: '0.85rem', marginTop: '0.5rem', maxWidth: '600px' }}>
-            Moderasi ulasan dari klien. Setujui ulasan untuk ditampilkan di halaman utama (Testimoni).
-          </p>
+    <div className="ue-page">
+      <div className="ue-header">
+        <div>
+          <div className="ue-eyebrow">OPERASIONAL</div>
+          <h1 className="ue-title">Ulasan Klien</h1>
         </div>
-        <div className="admin-header-actions">
-          <button className="admin-btn primary" onClick={fetchReviews}>
-            <Star size={14} /> Refresh
+        <div className="ue-actions">
+          <button
+            type="button"
+            className="ue-icon-btn"
+            onClick={fetchReviews}
+            title="Segarkan"
+            disabled={loading}
+          >
+            <RefreshCw size={15} />
           </button>
         </div>
       </div>
-      
-      <div className="admin-card rules-card">
-        <div className="card-header"><h3>Moderasi Ulasan</h3></div>
+
+      <div className="ue-card">
         {loading ? (
-          <p style={{padding:'1rem'}}>Memuat...</p>
-        ) : reviews.map(r => (
-          <div key={r.id} style={{ padding: '1rem', border: '1px solid #E5E7EB', borderRadius: '8px', marginBottom: '1rem' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
-              <strong>{r.clientName} <span style={{fontSize:'0.75rem', color:'#6B7280'}}>({r.themeName})</span></strong>
-              <div>
-                <span style={{color: '#F59E0B', marginRight: '1rem'}}>
-                  {'★'.repeat(r.rating)}{'☆'.repeat(5-r.rating)}
-                </span>
-                <span className={`badge ${r.status === 'Approved' ? 'green' : r.status === 'Rejected' ? 'red' : 'yellow'}`}>
-                  {r.status}
-                </span>
-              </div>
-            </div>
-            <p style={{ fontSize: '0.85rem', color: '#374151', marginBottom: '1rem' }}>"{r.comment}"</p>
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              {r.status !== 'Approved' && <button className="admin-btn primary" onClick={() => handleStatusChange(r.id, 'Approved')} style={{padding: '0.3rem 0.6rem'}}>Approve</button>}
-              {r.status !== 'Rejected' && <button className="admin-btn secondary" onClick={() => handleStatusChange(r.id, 'Rejected')} style={{padding: '0.3rem 0.6rem'}}>Reject</button>}
-            </div>
+          <div style={{ padding: '32px', textAlign: 'center', color: '#94A3B8', fontSize: '13px' }}>
+            Memuat…
           </div>
-        ))}
+        ) : reviews.length === 0 ? (
+          <div style={{ padding: '32px', textAlign: 'center', color: '#94A3B8', fontSize: '13px' }}>
+            Belum ada ulasan masuk.
+          </div>
+        ) : (
+          <div className="ue-table-wrap">
+            <table className="ue-table">
+              <thead>
+                <tr>
+                  <th>Klien</th>
+                  <th>Ulasan</th>
+                  <th>Nilai</th>
+                  <th>Status</th>
+                  <th style={{ textAlign: 'right' }}>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {reviews.map((r) => (
+                  <tr key={r.id}>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <div style={{ fontWeight: 600 }}>{r.clientName}</div>
+                      <div style={{ fontSize: '11.5px', color: '#64748B' }}>{r.themeName}</div>
+                    </td>
+                    <td style={{ maxWidth: '420px', color: '#334155', lineHeight: 1.5 }}>
+                      “{r.comment}”
+                    </td>
+                    <td className="ue-num" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
+                      {Number(r.rating || 5).toFixed(1)} / 5
+                    </td>
+                    <td>
+                      <span
+                        className={`ue-pill ${
+                          r.status === 'Approved'
+                            ? 'ue-pill-pos'
+                            : r.status === 'Rejected'
+                            ? 'ue-pill-neg'
+                            : 'ue-pill-warn'
+                        }`}
+                      >
+                        {r.status === 'Approved'
+                          ? 'Tampil'
+                          : r.status === 'Rejected'
+                          ? 'Ditolak'
+                          : 'Menunggu'}
+                      </span>
+                    </td>
+                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <div style={{ display: 'inline-flex', gap: '6px' }}>
+                        {r.status !== 'Approved' && (
+                          <button
+                            type="button"
+                            className="ue-btn ue-btn-sm ue-btn-primary"
+                            onClick={() => handleStatusChange(r.id, 'Approved')}
+                          >
+                            <Check size={12} /> Setujui
+                          </button>
+                        )}
+                        {r.status !== 'Rejected' && (
+                          <button
+                            type="button"
+                            className="ue-btn ue-btn-sm"
+                            onClick={() => handleStatusChange(r.id, 'Rejected')}
+                          >
+                            <X size={12} /> Tolak
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

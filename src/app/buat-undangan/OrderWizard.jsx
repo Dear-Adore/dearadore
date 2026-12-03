@@ -18,6 +18,7 @@ import {
   ChevronLeft,
   Plus,
   X,
+  UploadCloud,
   ArrowUpRight,
   Tag,
 } from 'lucide-react';

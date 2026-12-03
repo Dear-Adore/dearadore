@@ -1,14 +1,12 @@
 'use client';
+
+import { useState, useEffect, useMemo } from 'react';
+import { Plus, X, RefreshCw } from 'lucide-react';
 import { createExpense, getExpenses } from '../../actions/adminActions';
-
-
-import { useState, useEffect } from 'react';
-import { CreditCard, Plus, X } from 'lucide-react';
 
 export default function ExpensesPage() {
   const [expenses, setExpenses] = useState([]);
   const [loading, setLoading] = useState(true);
-
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [formData, setFormData] = useState({ title: '', amount: '', category: 'Operasional' });
 
@@ -18,105 +16,154 @@ export default function ExpensesPage() {
 
   const fetchExpenses = async () => {
     setLoading(true);
-
     const res = await getExpenses();
     if (res.success) setExpenses(res.data);
     setLoading(false);
   };
 
+  const totalOutflow = useMemo(
+    () => expenses.reduce((sum, e) => sum + (Number(e.amount) || 0), 0),
+    [expenses]
+  );
+
   const handleAddExpense = async (e) => {
     e.preventDefault();
     if (!formData.title || !formData.amount || !formData.category) return;
 
-    const res = await createExpense(formData.title, parseInt(formData.amount), formData.category);
+    const res = await createExpense(
+      formData.title,
+      parseInt(formData.amount, 10),
+      formData.category
+    );
     if (res.success) {
       setIsModalOpen(false);
       setFormData({ title: '', amount: '', category: 'Operasional' });
       fetchExpenses();
     } else {
-      alert('Gagal menambah pengeluaran: ' + res.error);
+      alert('Gagal: ' + res.error);
     }
   };
 
   return (
-    <div className="admin-page-container relative">
-      <div className="admin-page-header" style={{ marginBottom: '1.5rem' }}>
-        <div className="admin-page-title-section">
-          <div className="admin-breadcrumb">
-            <span className="tag-icon">💳</span> Expenses
-          </div>
-          <h1 className="admin-page-title">Pengeluaran Bisnis</h1>
-          <p style={{ color: '#6B7280', fontSize: '0.85rem', marginTop: '0.5rem', maxWidth: '600px' }}>
-            Lacak dan catat semua pengeluaran operasional, marketing, dan software dari Dear Adore.
-          </p>
+    <div className="ue-page">
+      <div className="ue-header">
+        <div>
+          <div className="ue-eyebrow">OPERASIONAL</div>
+          <h1 className="ue-title">Pengeluaran</h1>
         </div>
-        <div className="admin-header-actions">
-          <button className="admin-btn primary" onClick={fetchExpenses}>
-            <CreditCard size={14} /> Refresh
+        <div className="ue-actions">
+          <span className="ue-pill ue-pill-neutral ue-num" style={{ height: '36px', padding: '0 12px' }}>
+            Total: Rp {totalOutflow.toLocaleString('id-ID')}
+          </span>
+          <button
+            type="button"
+            className="ue-icon-btn"
+            onClick={fetchExpenses}
+            title="Segarkan"
+            disabled={loading}
+          >
+            <RefreshCw size={15} />
+          </button>
+          <button
+            type="button"
+            className="ue-btn ue-btn-primary"
+            onClick={() => setIsModalOpen(true)}
+          >
+            <Plus size={15} /> Catat
           </button>
         </div>
       </div>
-      
-      <div className="admin-card rules-card">
-        <div className="card-header">
-          <h3>Riwayat Pengeluaran</h3>
-          <button className="admin-btn primary-light" onClick={() => setIsModalOpen(true)} style={{padding: '0.3rem 0.6rem'}}>Tambah Pengeluaran</button>
-        </div>
-        <table className="admin-table">
-          <thead><tr><th>Tanggal</th><th>Keterangan</th><th>Kategori</th><th>Jumlah</th><th>Status</th></tr></thead>
-          <tbody>
-            {loading ? (
-              <tr><td colSpan="5" style={{textAlign:'center', padding:'1rem'}}>Memuat...</td></tr>
-            ) : expenses.map(e => (
-              <tr key={e.id}>
-                <td>
-                  <strong>{new Date(e.createdAt).toLocaleDateString('id-ID')}</strong><br/>
-                  <span style={{fontSize:'0.7rem', color:'#6B7280'}}>{new Date(e.createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit'})}</span>
-                </td>
-                <td>{e.title}</td>
-                <td>
-                  <span style={{ fontSize: '0.75rem', padding: '0.2rem 0.5rem', background: '#F3F4F6', color: '#4B5563', borderRadius: '4px' }}>
-                    {e.category}
-                  </span>
-                </td>
-                <td>Rp {e.amount.toLocaleString('id-ID')}</td>
-                <td>
-                  <span className={`badge ${e.status === 'Lunas' ? 'green' : 'yellow'}`}>
-                    {e.status}
-                  </span>
-                </td>
-              </tr>
-            ))}
-            {expenses.length === 0 && !loading && (
-              <tr><td colSpan="5" style={{textAlign:'center', padding:'1rem'}}>Tidak ada data pengeluaran</td></tr>
-            )}
-          </tbody>
-        </table>
+
+      <div className="ue-card">
+        {loading ? (
+          <div style={{ padding: '32px', textAlign: 'center', color: '#94A3B8', fontSize: '13px' }}>
+            Memuat…
+          </div>
+        ) : expenses.length === 0 ? (
+          <div style={{ padding: '32px', textAlign: 'center', color: '#94A3B8', fontSize: '13px' }}>
+            Belum ada catatan pengeluaran.
+          </div>
+        ) : (
+          <div className="ue-table-wrap">
+            <table className="ue-table">
+              <thead>
+                <tr>
+                  <th>Tanggal</th>
+                  <th>Keterangan</th>
+                  <th>Kategori</th>
+                  <th style={{ textAlign: 'right' }}>Nominal</th>
+                </tr>
+              </thead>
+              <tbody>
+                {expenses.map((e) => (
+                  <tr key={e.id}>
+                    <td className="ue-num" style={{ color: '#64748B', whiteSpace: 'nowrap' }}>
+                      {new Date(e.createdAt).toLocaleDateString('id-ID', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                    </td>
+                    <td style={{ fontWeight: 500 }}>{e.title}</td>
+                    <td>
+                      <span className="ue-pill ue-pill-neutral">{e.category}</span>
+                    </td>
+                    <td className="ue-num" style={{ textAlign: 'right', fontWeight: 600 }}>
+                      Rp {Number(e.amount || 0).toLocaleString('id-ID')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {isModalOpen && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', 
-          backgroundColor: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(4px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100
-        }}>
-          <div style={{ background: '#FFF', borderRadius: '12px', padding: '2rem', width: '400px', boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-              <h3 style={{ fontSize: '1.25rem', fontWeight: 600 }}>Tambah Pengeluaran</h3>
-              <button onClick={() => setIsModalOpen(false)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}><X size={20} color="#6B7280" /></button>
+        <div className="ue-modal-backdrop">
+          <div className="ue-modal" style={{ maxWidth: '400px' }}>
+            <div className="ue-modal-head">
+              <h3 className="ue-modal-title">Catat Pengeluaran</h3>
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="ue-icon-btn"
+                style={{ width: '32px', height: '32px' }}
+              >
+                <X size={15} />
+              </button>
             </div>
-            <form onSubmit={handleAddExpense} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Keterangan</label>
-                <input type="text" value={formData.title} onChange={(e) => setFormData({...formData, title: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="Contoh: Langganan Hosting Bulanan" required />
+            <form onSubmit={handleAddExpense} className="ue-modal-body">
+              <div className="ue-field">
+                <label>Keterangan</label>
+                <input
+                  type="text"
+                  className="ue-input"
+                  value={formData.title}
+                  onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                  placeholder="Domain / Hosting / Iklan"
+                  required
+                />
               </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Jumlah (Rp)</label>
-                <input type="number" value={formData.amount} onChange={(e) => setFormData({...formData, amount: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB' }} placeholder="Contoh: 150000" required />
+              <div className="ue-field">
+                <label>Nominal (Rp)</label>
+                <input
+                  type="number"
+                  min="1"
+                  className="ue-input ue-num"
+                  value={formData.amount}
+                  onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
+                  placeholder="150000"
+                  required
+                />
               </div>
-              <div>
-                <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: '0.5rem', fontWeight: 500 }}>Kategori</label>
-                <select value={formData.category} onChange={(e) => setFormData({...formData, category: e.target.value})} style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #E5E7EB', background: '#FFF' }} required>
+              <div className="ue-field">
+                <label>Kategori</label>
+                <select
+                  className="ue-select"
+                  value={formData.category}
+                  onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                >
                   <option value="Operasional">Operasional</option>
                   <option value="Marketing">Marketing</option>
                   <option value="Software">Software & Hosting</option>
@@ -124,7 +171,13 @@ export default function ExpensesPage() {
                   <option value="Lainnya">Lainnya</option>
                 </select>
               </div>
-              <button type="submit" className="admin-btn primary" style={{ padding: '0.75rem', justifyContent: 'center', marginTop: '1rem', width: '100%' }}>Simpan Pengeluaran</button>
+              <button
+                type="submit"
+                className="ue-btn ue-btn-primary"
+                style={{ width: '100%', height: '42px', marginTop: '4px' }}
+              >
+                Simpan
+              </button>
             </form>
           </div>
         </div>
