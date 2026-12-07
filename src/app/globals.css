@@ -6178,8 +6178,48 @@ html {
 }
 
 .katalog-card-price {
-  font-size: 0.825rem;  /* Ukuran kecil (~13.2px), sedikit di atas judul */
-  font-weight: 500;     /* Medium tipis (tidak terlalu tebal/bold) */
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--color-primary-dark);
+  font-variant-numeric: tabular-nums;
+}
+
+.katalog-card-original-price {
+  font-size: 0.72rem;
+  font-weight: 400;
+  color: #9CA3AF;
+  text-decoration: line-through;
+  font-variant-numeric: tabular-nums;
+}
+
+.katalog-discount-ribbon {
+  position: absolute;
+  top: 9px;
+  right: -35px;
+  width: 110px;
+  height: 22px;
+  background: var(--color-primary, #7F1D1D);
+  color: #FFFFFF;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: rotate(45deg);
+  z-index: 12;
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 520px) {
+  .katalog-discount-ribbon {
+    top: 7px;
+    right: -31px;
+    width: 96px;
+    height: 19px;
+    font-size: 0.62rem;
+  }
 }
 
 /* =========================================

@@ -1,8 +1,15 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Plus, X, RefreshCw } from 'lucide-react';
-import { addPromocode, getPromocodes } from '../../actions/adminActions';
+import { Plus, X, RefreshCw, Check } from 'lucide-react';
+import {
+  addPromocode,
+  getPromocodes,
+  getTierPricing,
+  updateTierPricing,
+} from '../../actions/adminActions';
+import { DEFAULT_TIER_PRICING, TIER_KEYS } from '../../../lib/pricingEngine';
+import { AdoreCache } from '../../../lib/adoreCache';
 
 const emptyPromo = {
   code: '',
@@ -15,20 +22,53 @@ const emptyPromo = {
 };
 
 export default function PricingEnginePage() {
+  const [tierConfig, setTierConfig] = useState(DEFAULT_TIER_PRICING);
+  const [savingTiers, setSavingTiers] = useState(false);
+  const [tierSaved, setTierSaved] = useState(false);
+
   const [promos, setPromos] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [promoFormData, setPromoFormData] = useState(emptyPromo);
 
   useEffect(() => {
-    fetchPricing();
+    fetchAll();
   }, []);
 
-  const fetchPricing = async () => {
+  const fetchAll = async () => {
     setLoading(true);
-    const res = await getPromocodes();
-    if (res.success) setPromos(res.data);
+    const [tierRes, promoRes] = await Promise.all([getTierPricing(), getPromocodes()]);
+    if (tierRes.success && tierRes.data) setTierConfig(tierRes.data);
+    if (promoRes.success) setPromos(promoRes.data);
     setLoading(false);
+  };
+
+  const handleTierField = (tier, field, val) => {
+    setTierConfig((prev) => ({
+      ...prev,
+      [tier]: {
+        ...prev[tier],
+        [field]: val,
+      },
+    }));
+  };
+
+  const handleSaveTiers = async (e) => {
+    e.preventDefault();
+    setSavingTiers(true);
+    const res = await updateTierPricing(tierConfig);
+    setSavingTiers(false);
+
+    if (res.success) {
+      setTierConfig(res.data);
+      AdoreCache.clear('katalog_products_v2');
+      AdoreCache.clear('katalog_products_v3');
+      AdoreCache.clear('katalog_products_v4');
+      setTierSaved(true);
+      setTimeout(() => setTierSaved(false), 2000);
+    } else {
+      alert('Gagal menyimpan: ' + res.error);
+    }
   };
 
   const handleAddPromo = async (e) => {
@@ -47,7 +87,7 @@ export default function PricingEnginePage() {
     if (res.success) {
       setIsModalOpen(false);
       setPromoFormData(emptyPromo);
-      fetchPricing();
+      fetchAll();
     } else {
       alert('Gagal: ' + res.error);
     }
@@ -58,13 +98,13 @@ export default function PricingEnginePage() {
       <div className="ue-header">
         <div>
           <div className="ue-eyebrow">OPERASIONAL</div>
-          <h1 className="ue-title">Kode Promo</h1>
+          <h1 className="ue-title">Harga & Promo</h1>
         </div>
         <div className="ue-actions">
           <button
             type="button"
             className="ue-icon-btn"
-            onClick={fetchPricing}
+            onClick={fetchAll}
             title="Segarkan"
             disabled={loading}
           >
@@ -80,7 +120,128 @@ export default function PricingEnginePage() {
         </div>
       </div>
 
+      {/* SECTION 1: HARGA TIER & DISKON CORET */}
+      <form onSubmit={handleSaveTiers} className="ue-card">
+        <div className="ue-card-head">
+          <h2 className="ue-card-title">Harga Tier & Diskon Coret</h2>
+          <button type="submit" disabled={savingTiers} className="ue-btn ue-btn-sm ue-btn-primary">
+            {tierSaved ? (
+              <>
+                <Check size={13} /> Tersimpan
+              </>
+            ) : savingTiers ? (
+              'Menyimpan…'
+            ) : (
+              'Simpan Tier'
+            )}
+          </button>
+        </div>
+
+        <div className="ue-table-wrap">
+          <table className="ue-table">
+            <thead>
+              <tr>
+                <th>Tier</th>
+                <th>Harga Coret / Normal (Rp)</th>
+                <th>Harga Jual Aktif (Rp)</th>
+                <th>Status Diskon</th>
+              </tr>
+            </thead>
+            <tbody>
+              {TIER_KEYS.map((tier) => {
+                const orig = Number(tierConfig?.[tier]?.originalPrice) || 0;
+                const sale = Number(tierConfig?.[tier]?.price) || 0;
+                const pct = orig > sale && orig > 0 ? Math.round(((orig - sale) / orig) * 100) : 0;
+
+                return (
+                  <tr key={tier}>
+                    <td style={{ fontWeight: 600 }}>{tier}</td>
+                    <td style={{ maxWidth: '200px' }}>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1000"
+                        className="ue-input ue-num"
+                        style={{ height: '36px' }}
+                        value={tierConfig?.[tier]?.originalPrice ?? ''}
+                        onChange={(e) => handleTierField(tier, 'originalPrice', e.target.value)}
+                        placeholder="0 = tanpa coret"
+                      />
+                    </td>
+                    <td style={{ maxWidth: '200px' }}>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1000"
+                        className="ue-input ue-num"
+                        style={{ height: '36px' }}
+                        value={tierConfig?.[tier]?.price ?? ''}
+                        onChange={(e) => handleTierField(tier, 'price', e.target.value)}
+                        required
+                      />
+                    </td>
+                    <td>
+                      {pct > 0 ? (
+                        <span className="ue-pill ue-pill-neg ue-num">Hemat {pct}%</span>
+                      ) : (
+                        <span className="ue-pill ue-pill-neutral">Harga Normal</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <div
+          style={{
+            padding: '12px 20px',
+            borderTop: '1px solid #F1F5F9',
+            background: '#F8FAFC',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            flexWrap: 'wrap',
+          }}
+        >
+          <label
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              fontSize: '12.5px',
+              fontWeight: 500,
+              color: '#334155',
+              cursor: 'pointer',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={Boolean(tierConfig.allowPromoOnDiscounted)}
+              onChange={(e) =>
+                setTierConfig((prev) => ({
+                  ...prev,
+                  allowPromoOnDiscounted: e.target.checked,
+                }))
+              }
+              style={{ width: '16px', height: '16px', accentColor: '#0F172A' }}
+            />
+            <span>Izinkan kode promo digabung di atas tema diskon coret</span>
+          </label>
+          <span style={{ fontSize: '11.5px', color: '#64748B' }}>
+            Bisa di-override per tema di menu Katalog
+          </span>
+        </div>
+      </form>
+
+      {/* SECTION 2: KODE PROMO */}
       <div className="ue-card">
+        <div className="ue-card-head">
+          <h2 className="ue-card-title">Kode Promo</h2>
+        </div>
+
         {loading ? (
           <div style={{ padding: '32px', textAlign: 'center', color: '#94A3B8', fontSize: '13px' }}>
             Memuat…

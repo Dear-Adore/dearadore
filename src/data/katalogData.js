@@ -9,10 +9,9 @@ export const categories = [
 
 export const DEFAULT_ESSENTIAL_FEATURES = [
   'Custom Nama Tamu Undangan',
+  'Pesan Undangan',
   'Detail Acara',
-  'RSVP / Ucapan',
   'Musik',
-  'Video',
 ];
 
 export const DEFAULT_ADDITIONAL_FEATURES = [
@@ -20,6 +19,8 @@ export const DEFAULT_ADDITIONAL_FEATURES = [
   'Gift',
   'Dress Code',
   'Gallery',
+  'Video',
+  'RSVP',
   'Menu Selection',
   'Live Streaming',
   'QR Code Check-in',

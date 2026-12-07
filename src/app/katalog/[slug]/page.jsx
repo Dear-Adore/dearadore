@@ -14,7 +14,45 @@ import {
   DEFAULT_ESSENTIAL_FEATURES,
   DEFAULT_ADDITIONAL_FEATURES,
 } from '../../../data/katalogData';
+import { getTierAddonConfig } from '../../../lib/pricingEngine';
 import { AdoreCache } from '../../../lib/adoreCache';
+
+const getFeatureAddonMeta = (featureName, tierAddon) => {
+  const lower = String(featureName || '').toLowerCase();
+  if (lower.includes('countdown')) return { label: featureName, price: tierAddon.prices.countdownTimer, free: true };
+  if (lower.includes('dress code')) return { label: featureName, price: tierAddon.prices.dressCode, free: true };
+  if (lower.includes('gallery') || lower.includes('galeri')) {
+    return { label: featureName, price: 0, free: true };
+  }
+  if (lower.includes('amplop') || lower.includes('gift')) {
+    const price = tierAddon.prices.gift;
+    return { label: featureName, price, free: price === 0 };
+  }
+  if (lower.includes('menu selection')) {
+    const price = tierAddon.prices.menuSelection;
+    return { label: featureName, price, free: price === 0 };
+  }
+  if (lower.includes('live streaming')) {
+    const price = tierAddon.prices.liveStreaming;
+    return { label: featureName, price, free: price === 0 };
+  }
+  if (lower.includes('rsvp')) {
+    return { label: featureName, price: 0, free: true };
+  }
+  if (lower.includes('qr')) {
+    const price = tierAddon.prices.qrCheckin;
+    return { label: featureName, price, free: price === 0 };
+  }
+  if (lower.includes('video')) {
+    const price = tierAddon.prices.video;
+    return { label: featureName, price, free: price === 0 };
+  }
+  if (lower.includes('custom domain')) {
+    const price = tierAddon.prices.customDomain;
+    return { label: featureName, price, free: price === 0 };
+  }
+  return { label: featureName, price: null, free: false };
+};
 
 // Utility to generate slug
 const generateSlug = (title) => {
@@ -51,12 +89,15 @@ export default function ProductDetail({ params }) {
             title: found.name,
             category: found.category,
             price: found.price,
+            originalPrice: found.originalPrice || 0,
+            hasDiscount: Boolean(found.hasDiscount),
+            discountPercent: found.discountPercent || 0,
             imageUrl: found.previewImage || 'https://via.placeholder.com/400x600',
             videoUrl: found.videoUrl || null,
             previewUrl: found.previewUrl || 'https://raden-amanda.dearadore.site',
             waktuPengerjaan: '1 - 3 Hari Kerja'
           };
-          let eFeat = [...DEFAULT_ESSENTIAL_FEATURES].filter(f => f !== 'Video'); // Start with static ones
+          let eFeat = [...DEFAULT_ESSENTIAL_FEATURES];
           let aFeat = [...DEFAULT_ADDITIONAL_FEATURES];
           
           if (found.features && found.features.length > 0) {
@@ -306,17 +347,45 @@ export default function ProductDetail({ params }) {
             </h1>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', marginBottom: '0.5rem' }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.65rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
             <span
               style={{
                 fontSize: 'clamp(1.25rem, 4vw, 1.6rem)',
                 fontWeight: 700,
                 color: 'var(--color-primary-dark)',
+                fontVariantNumeric: 'tabular-nums',
               }}
             >
               {formatCurrency(product.price)}
             </span>
-
+            {product.hasDiscount && (
+              <>
+                <span
+                  style={{
+                    fontSize: '0.95rem',
+                    fontWeight: 400,
+                    color: '#9CA3AF',
+                    textDecoration: 'line-through',
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  {formatCurrency(product.originalPrice)}
+                </span>
+                <span
+                  style={{
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    color: '#991B1B',
+                    background: '#FEF2F2',
+                    padding: '0.18rem 0.55rem',
+                    borderRadius: '6px',
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  Hemat {product.discountPercent}%
+                </span>
+              </>
+            )}
           </div>
 
           {/* FITUR ESENSIAL & FITUR TAMBAHAN */}
@@ -354,7 +423,9 @@ export default function ProductDetail({ params }) {
             </div>
 
             {/* Fitur Tambahan (Addition) */}
-            {features.additional && features.additional.length > 0 && (
+            {features.additional && features.additional.length > 0 && (() => {
+              const tierAddon = getTierAddonConfig(product.category);
+              return (
               <div
                 style={{
                   background: '#FFFFFF',
@@ -376,16 +447,37 @@ export default function ProductDetail({ params }) {
                     Fitur Tambahan
                   </span>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.55rem' }}>
-                  {features.additional.map((fitur, idx) => (
-                    <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                      <Check size={15} color="#9CA3AF" strokeWidth={2.2} />
-                      <span>{fitur}</span>
-                    </div>
-                  ))}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.55rem' }}>
+                  {features.additional.map((fitur, idx) => {
+                    const meta = getFeatureAddonMeta(fitur, tierAddon);
+                    return (
+                      <div key={idx} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.45rem', fontSize: '0.85rem', color: meta.free ? 'var(--text-main)' : 'var(--text-muted)' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                          <Check size={15} color={meta.free ? '#059669' : '#9CA3AF'} strokeWidth={2.2} />
+                          <span>{meta.label}</span>
+                        </div>
+                        {meta.price !== null && (
+                          <span
+                            style={{
+                              fontSize: '0.7rem',
+                              fontWeight: 600,
+                              color: meta.free ? '#059669' : '#6B7280',
+                              background: meta.free ? '#ECFDF5' : '#F3F4F6',
+                              padding: '0.12rem 0.45rem',
+                              borderRadius: '4px',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {meta.free ? 'Gratis' : `+Rp ${meta.price.toLocaleString('id-ID')}`}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
-            )}
+              );
+            })()}
           </div>
 
           {/* Details Spec Box */}

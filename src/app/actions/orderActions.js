@@ -20,6 +20,9 @@ import {
   calculateOrderPricing,
   computeAddonBreakdown,
   getEnabledFeatureFlags,
+  DEFAULT_TIER_PRICING,
+  normalizeTierPricing,
+  resolveProductPricing,
 } from '../../lib/pricingEngine';
 import {
   ORDER_STATUS,
@@ -36,9 +39,11 @@ function extractSelectedAddonFlags(additionalFeatures = {}) {
     dressCode: isOn(additionalFeatures.dressCode),
     gallery: isOn(additionalFeatures.gallery),
     gift: isOn(additionalFeatures.gift),
+    rsvp: isOn(additionalFeatures.rsvp),
     menuSelection: isOn(additionalFeatures.menuSelection),
     liveStreaming: isOn(additionalFeatures.liveStreaming),
     qrCheckin: isOn(additionalFeatures.qrCheckin),
+    video: isOn(additionalFeatures.video) || Boolean(additionalFeatures.enableVideo),
     customDomain: isOn(additionalFeatures.customDomain),
   };
 }
@@ -110,17 +115,27 @@ export async function createOrder(data) {
     const isDraft = data.status === 'ditunda' || data.status === ORDER_STATUS.DRAFT;
     const nextStatus = isDraft ? ORDER_STATUS.DRAFT : ORDER_STATUS.PROCESSING;
 
-    // Fetch authoritative theme price & features from catalog
+    // Fetch authoritative theme price & tier discount config from catalog
+    const tierSnap = await getDoc(doc(db, 'settings', 'tier_pricing')).catch(() => null);
+    const tierPricing = normalizeTierPricing(
+      tierSnap && tierSnap.exists() ? tierSnap.data() : DEFAULT_TIER_PRICING
+    );
+
     let themeName = data.themeName || data.themeTitle || 'Dear Adore Theme';
     let themeCategory = data.themeCategory || 'Basic';
-    let basePrice = 127000;
+    let basePrice = tierPricing.Basic.price;
+    let originalPrice = tierPricing.Basic.originalPrice;
+    let hasStrikethroughDiscount = originalPrice > basePrice;
     let themeFeatures = [];
 
     if (data.themeId) {
       const pSnap = await getDoc(doc(db, 'products', data.themeId));
       if (pSnap.exists()) {
         const prod = pSnap.data();
-        basePrice = Number(prod.price) || 127000;
+        const resolved = resolveProductPricing(prod, tierPricing);
+        basePrice = resolved.price;
+        originalPrice = resolved.originalPrice;
+        hasStrikethroughDiscount = resolved.hasDiscount;
         themeName = prod.name || themeName;
         themeCategory = prod.category || themeCategory;
         themeFeatures = prod.features || [];
@@ -133,10 +148,12 @@ export async function createOrder(data) {
     const photoCount = Array.isArray(data.clientPhotos) ? data.clientPhotos.length : 0;
     const { items: addonItems, total: addonTotal } = computeAddonBreakdown(enabledFlags, selectedFlags, {
       photoCount,
+      tier: themeCategory,
     });
 
-    // Authoritative promo lookup (passes full promo object + real paymentMethod)
-    const promoResult = await resolvePromo(data.promoApplied?.code, user);
+    // Authoritative promo lookup (respects allowPromoOnDiscounted policy)
+    const canApplyPromo = !hasStrikethroughDiscount || tierPricing.allowPromoOnDiscounted;
+    const promoResult = canApplyPromo ? await resolvePromo(data.promoApplied?.code, user) : null;
     const paymentMethodId = data.paymentMethod?.id || data.paymentMethod || 'qris';
     const pricing = calculateOrderPricing(
       basePrice,
@@ -161,6 +178,7 @@ export async function createOrder(data) {
       themeName,
       themeCategory,
       catalogPrice: basePrice,
+      originalPrice: originalPrice || null,
       customPrice: null,
       clientName:
         data.contactName?.trim() ||
@@ -238,9 +256,16 @@ export async function createManualOrder(input) {
 
     if (!input?.themeId) return { success: false, error: 'Tema wajib dipilih.' };
 
-    const prodSnap = await getDoc(doc(db, 'products', input.themeId));
+    const [prodSnap, tierSnap] = await Promise.all([
+      getDoc(doc(db, 'products', input.themeId)),
+      getDoc(doc(db, 'settings', 'tier_pricing')).catch(() => null),
+    ]);
     if (!prodSnap.exists()) return { success: false, error: 'Tema tidak ditemukan di katalog.' };
     const prod = prodSnap.data();
+    const tierPricing = normalizeTierPricing(
+      tierSnap && tierSnap.exists() ? tierSnap.data() : DEFAULT_TIER_PRICING
+    );
+    const resolved = resolveProductPricing(prod, tierPricing);
 
     const customPrice = Math.max(0, Math.round(Number(input.customPrice) || 0));
     const showBill = Boolean(input.showBill);
@@ -260,7 +285,8 @@ export async function createManualOrder(input) {
       themeId: prodSnap.id,
       themeName: prod.name || 'Dear Adore Theme',
       themeCategory: prod.category || 'Basic',
-      catalogPrice: Number(prod.price) || 0,
+      catalogPrice: resolved.price,
+      originalPrice: resolved.originalPrice || null,
       customPrice,
       showBill,
       clientName: input.clientName?.trim() || '',
@@ -387,11 +413,16 @@ export async function submitManualOrderForm(orderId, token, data) {
       return { success: false, error: 'Data undangan untuk pesanan ini sudah dikirim sebelumnya.' };
     }
 
-    // Always read locked theme features from DB (client cannot override themeId, customPrice, or showBill).
+    // Always read locked theme features & tier from DB (client cannot override themeId, customPrice, or showBill).
     let themeFeatures = [];
+    let themeCategory = order.themeCategory || 'Basic';
     if (order.themeId) {
       const pSnap = await getDoc(doc(db, 'products', order.themeId));
-      if (pSnap.exists()) themeFeatures = pSnap.data().features || [];
+      if (pSnap.exists()) {
+        const prod = pSnap.data();
+        themeFeatures = prod.features || [];
+        themeCategory = prod.category || themeCategory;
+      }
     }
 
     const enabledFlags = getEnabledFeatureFlags(themeFeatures);
@@ -400,7 +431,7 @@ export async function submitManualOrderForm(orderId, token, data) {
     const { items: addonItems, total: computedAddonTotal } = computeAddonBreakdown(
       enabledFlags,
       selectedFlags,
-      { photoCount }
+      { photoCount, tier: themeCategory }
     );
 
     const lockedBasePrice = typeof order.customPrice === 'number' ? order.customPrice : order.basePrice || 0;

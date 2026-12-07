@@ -2,27 +2,113 @@
 import { db } from '../../lib/firebase';
 import { collection, doc, getDocs, getDoc, setDoc, updateDoc, deleteDoc, query, orderBy, where } from 'firebase/firestore';
 import { requireRole, getSessionUser } from '../../lib/auth';
+import {
+  DEFAULT_TIER_PRICING,
+  normalizeTierPricing,
+  resolveProductPricing,
+} from '../../lib/pricingEngine';
 
-const isStaff = () => requireRole(['admin', 'agent', 'finance']).then(() => true, () => false);
-
-// -- CATALOG (PRODUCTS) --
-export async function getProducts() {
+// -- TIER PRICING & STRIKETHROUGH CONFIG --
+export async function getTierPricing() {
   try {
-    const q = query(collection(db, 'products'), orderBy('createdAt', 'desc'));
-    const snap = await getDocs(q);
-    const data = JSON.parse(JSON.stringify(snap.docs.map(doc => ({ id: doc.id, ...doc.data() }))));
-    return { success: true, data };
+    const snap = await getDoc(doc(db, 'settings', 'tier_pricing'));
+    const tierPricing = normalizeTierPricing(snap.exists() ? snap.data() : DEFAULT_TIER_PRICING);
+    return { success: true, data: tierPricing };
+  } catch (error) {
+    return { success: true, data: normalizeTierPricing(DEFAULT_TIER_PRICING) };
+  }
+}
+
+export async function updateTierPricing(input) {
+  try {
+    await requireRole(['admin', 'finance']);
+    const normalized = normalizeTierPricing(input);
+    await setDoc(
+      doc(db, 'settings', 'tier_pricing'),
+      { ...normalized, updatedAt: new Date().toISOString() },
+      { merge: true }
+    );
+    return { success: true, data: normalized };
   } catch (error) {
     return { success: false, error: error.message };
   }
 }
 
-export async function addProduct(name, category, price, previewImage, videoUrl, previewUrl, features, tags, colors) {
+// -- CATALOG (PRODUCTS) --
+export async function getProducts() {
+  try {
+    const [snap, tierSnap] = await Promise.all([
+      getDocs(query(collection(db, 'products'), orderBy('createdAt', 'desc'))),
+      getDoc(doc(db, 'settings', 'tier_pricing')).catch(() => null),
+    ]);
+
+    const tierPricing = normalizeTierPricing(
+      tierSnap && tierSnap.exists() ? tierSnap.data() : DEFAULT_TIER_PRICING
+    );
+
+    const data = JSON.parse(
+      JSON.stringify(
+        snap.docs.map((d) => {
+          const raw = { id: d.id, ...d.data() };
+          const resolved = resolveProductPricing(raw, tierPricing);
+          return {
+            ...raw,
+            price: resolved.price,
+            originalPrice: resolved.originalPrice,
+            hasDiscount: resolved.hasDiscount,
+            discountPercent: resolved.discountPercent,
+            useCustomPrice: resolved.useCustomPrice,
+            customPrice: resolved.customPrice,
+            customOriginalPrice: resolved.customOriginalPrice,
+            tierPrice: resolved.tierPrice,
+            tierOriginalPrice: resolved.tierOriginalPrice,
+            allowPromoOnDiscounted: resolved.allowPromoOnDiscounted,
+          };
+        })
+      )
+    );
+
+    return { success: true, data, tierPricing };
+  } catch (error) {
+    return { success: false, error: error.message };
+  }
+}
+
+export async function addProduct(
+  name,
+  category,
+  price,
+  previewImage,
+  videoUrl,
+  previewUrl,
+  features,
+  tags,
+  colors,
+  pricingOverride = {}
+) {
   try {
     await requireRole(['admin', 'agent']);
     const id = crypto.randomUUID();
+    const useCustomPrice = Boolean(pricingOverride?.useCustomPrice);
+    const customPrice = useCustomPrice ? Math.max(0, Math.round(Number(pricingOverride.customPrice ?? price) || 0)) : null;
+    const originalPrice = useCustomPrice ? Math.max(0, Math.round(Number(pricingOverride.originalPrice) || 0)) : null;
+
     await setDoc(doc(db, 'products', id), {
-      id, name, category, price, status: 'Aktif', previewImage, videoUrl, previewUrl, features, tags, colors, createdAt: new Date().toISOString()
+      id,
+      name,
+      category,
+      price: useCustomPrice ? customPrice : Math.max(0, Math.round(Number(price) || 0)),
+      useCustomPrice,
+      customPrice,
+      originalPrice,
+      status: 'Aktif',
+      previewImage,
+      videoUrl,
+      previewUrl,
+      features,
+      tags,
+      colors,
+      createdAt: new Date().toISOString(),
     });
     return { success: true };
   } catch (error) {
@@ -50,11 +136,40 @@ export async function deleteProduct(id) {
   }
 }
 
-export async function updateProduct(id, name, category, price, status, previewImage, videoUrl, previewUrl, features, tags, colors) {
+export async function updateProduct(
+  id,
+  name,
+  category,
+  price,
+  status,
+  previewImage,
+  videoUrl,
+  previewUrl,
+  features,
+  tags,
+  colors,
+  pricingOverride = {}
+) {
   try {
     await requireRole(['admin', 'agent']);
+    const useCustomPrice = Boolean(pricingOverride?.useCustomPrice);
+    const customPrice = useCustomPrice ? Math.max(0, Math.round(Number(pricingOverride.customPrice ?? price) || 0)) : null;
+    const originalPrice = useCustomPrice ? Math.max(0, Math.round(Number(pricingOverride.originalPrice) || 0)) : null;
+
     await updateDoc(doc(db, 'products', id), {
-      name, category, price, status, previewImage, videoUrl, previewUrl, features, tags, colors
+      name,
+      category,
+      price: useCustomPrice ? customPrice : Math.max(0, Math.round(Number(price) || 0)),
+      useCustomPrice,
+      customPrice,
+      originalPrice,
+      status,
+      previewImage,
+      videoUrl,
+      previewUrl,
+      features,
+      tags,
+      colors,
     });
     return { success: true };
   } catch (error) {

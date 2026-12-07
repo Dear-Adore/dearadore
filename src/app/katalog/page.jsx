@@ -44,7 +44,9 @@ export default function KatalogPage() {
       // Ceiling: stale products if admin edits mid-session.
       // Upgrade: BroadcastChannel from admin panel to bust this key.
       AdoreCache.clear('katalog_products');
-      const cached = AdoreCache.get('katalog_products_v2');
+      AdoreCache.clear('katalog_products_v2');
+      AdoreCache.clear('katalog_products_v3');
+      const cached = AdoreCache.get('katalog_products_v4');
       if (cached) {
         setDbProducts(cached);
         setIsLoading(false);
@@ -58,11 +60,14 @@ export default function KatalogPage() {
           id: p.id,
           title: p.name,
           category: p.category,
-          tier: p.category || 'Basic', // Tier is stored in category now
-          basePrice: p.basePrice || 127000,
+          tier: p.category || 'Basic',
+          basePrice: p.basePrice || p.price || 89000,
           price: p.price,
+          originalPrice: p.originalPrice || 0,
+          hasDiscount: Boolean(p.hasDiscount),
+          discountPercent: p.discountPercent || 0,
           date: p.createdAt,
-          soldCount: 0, // Mock for now
+          soldCount: 0,
           imageUrl: p.previewImage || 'https://via.placeholder.com/400x600',
           previewUrl: p.previewUrl || 'https://raden-amanda.dearadore.site',
           material: '',
@@ -71,7 +76,7 @@ export default function KatalogPage() {
           features: p.features || [],
           tags: p.tags || []
         }));
-        AdoreCache.set('katalog_products_v2', mapped);
+        AdoreCache.set('katalog_products_v4', mapped);
         setDbProducts(mapped);
       } else {
         console.error("DB Error:", res.error);
@@ -419,6 +424,9 @@ export default function KatalogPage() {
                 >
                   {/* Image Wrap & Badges */}
                   <div className="katalog-card-image-wrap">
+                    {product.hasDiscount && (
+                      <span className="katalog-discount-ribbon">-{product.discountPercent}%</span>
+                    )}
                     <Image
                       src={product.imageUrl}
                       alt={product.title}
@@ -447,6 +455,11 @@ export default function KatalogPage() {
 
                     <div className="katalog-card-price-row">
                       <span className="katalog-card-price">{formatCurrency(product.price)}</span>
+                      {product.hasDiscount && (
+                        <span className="katalog-card-original-price">
+                          {formatCurrency(product.originalPrice)}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>

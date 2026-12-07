@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { Plus, X, Edit2, Trash2, RefreshCw, Search, ExternalLink } from 'lucide-react';
 import { addProduct, updateProduct, getProducts, deleteProduct } from '../../actions/adminActions';
 import { colorOptions } from '../../../data/katalogData';
+import { DEFAULT_TIER_PRICING, TIER_KEYS } from '../../../lib/pricingEngine';
 import { AdoreCache } from '../../../lib/adoreCache';
 
 const GLOBAL_FEATURES = [
@@ -20,18 +21,14 @@ const GLOBAL_FEATURES = [
 
 const AVAILABLE_TAGS = ['Wedding', 'Birthday', 'Pawiwahan', 'Mepandes', 'Ceremony'];
 
-const TIER_PRICES = {
-  Basic: 127000,
-  Premium: 199000,
-  Exclusive: 255000,
-};
-
 const emptyProductForm = {
   id: '',
   status: 'Aktif',
   name: '',
   category: 'Basic',
-  price: 127000,
+  useCustomPrice: false,
+  customPrice: '',
+  customOriginalPrice: '',
   previewImage: '',
   videoUrl: '',
   previewUrl: '',
@@ -42,6 +39,7 @@ const emptyProductForm = {
 
 export default function CatalogManagerPage() {
   const [products, setProducts] = useState([]);
+  const [tierPricing, setTierPricing] = useState(DEFAULT_TIER_PRICING);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [tierFilter, setTierFilter] = useState('all');
@@ -57,7 +55,10 @@ export default function CatalogManagerPage() {
   const fetchProducts = async () => {
     setLoading(true);
     const res = await getProducts();
-    if (res.success) setProducts(res.data);
+    if (res.success) {
+      setProducts(res.data);
+      if (res.tierPricing) setTierPricing(res.tierPricing);
+    }
     setLoading(false);
   };
 
@@ -85,17 +86,26 @@ export default function CatalogManagerPage() {
   };
 
   const openAddModal = () => {
-    setFormData(emptyProductForm);
+    const defTier = tierPricing.Basic || DEFAULT_TIER_PRICING.Basic;
+    setFormData({
+      ...emptyProductForm,
+      customPrice: String(defTier.price),
+      customOriginalPrice: String(defTier.originalPrice),
+    });
     setIsModalOpen(true);
   };
 
   const openEditModal = (p) => {
+    const cat = p.category || 'Basic';
+    const defTier = tierPricing[cat] || DEFAULT_TIER_PRICING[cat] || DEFAULT_TIER_PRICING.Basic;
     setFormData({
       id: p.id,
       status: p.status || 'Aktif',
       name: p.name || '',
-      category: p.category || 'Basic',
-      price: p.price ?? TIER_PRICES[p.category] ?? 127000,
+      category: cat,
+      useCustomPrice: Boolean(p.useCustomPrice),
+      customPrice: String(p.useCustomPrice ? p.price : defTier.price),
+      customOriginalPrice: String(p.useCustomPrice ? p.originalPrice || 0 : defTier.originalPrice || 0),
       previewImage: p.previewImage || '',
       videoUrl: p.videoUrl || '',
       previewUrl: p.previewUrl || '',
@@ -110,36 +120,51 @@ export default function CatalogManagerPage() {
     e.preventDefault();
     if (!formData.name) return;
 
+    const cat = formData.category || 'Basic';
+    const tierCfg = tierPricing[cat] || DEFAULT_TIER_PRICING[cat] || DEFAULT_TIER_PRICING.Basic;
+    const effectivePrice = formData.useCustomPrice
+      ? parseInt(formData.customPrice, 10) || 0
+      : tierCfg.price;
+    const overridePayload = {
+      useCustomPrice: Boolean(formData.useCustomPrice),
+      customPrice: parseInt(formData.customPrice, 10) || 0,
+      originalPrice: parseInt(formData.customOriginalPrice, 10) || 0,
+    };
+
     setIsSaving(true);
     const res = formData.id
       ? await updateProduct(
           formData.id,
           formData.name,
-          formData.category,
-          parseInt(formData.price, 10) || 0,
+          cat,
+          effectivePrice,
           formData.status,
           formData.previewImage,
           formData.videoUrl,
           formData.previewUrl,
           formData.features,
           formData.tags,
-          formData.colors
+          formData.colors,
+          overridePayload
         )
       : await addProduct(
           formData.name,
-          formData.category,
-          parseInt(formData.price, 10) || 0,
+          cat,
+          effectivePrice,
           formData.previewImage,
           formData.videoUrl,
           formData.previewUrl,
           formData.features,
           formData.tags,
-          formData.colors
+          formData.colors,
+          overridePayload
         );
     setIsSaving(false);
 
     if (res.success) {
       AdoreCache.clear('katalog_products_v2');
+      AdoreCache.clear('katalog_products_v3');
+      AdoreCache.clear('katalog_products_v4');
       setIsModalOpen(false);
       fetchProducts();
     } else {
@@ -152,11 +177,15 @@ export default function CatalogManagerPage() {
     const res = await deleteProduct(id);
     if (res.success) {
       AdoreCache.clear('katalog_products_v2');
+      AdoreCache.clear('katalog_products_v3');
+      AdoreCache.clear('katalog_products_v4');
       fetchProducts();
     } else {
       alert('Gagal menghapus: ' + res.error);
     }
   };
+
+  const activeModalTier = tierPricing[formData.category] || DEFAULT_TIER_PRICING.Basic;
 
   return (
     <div className="ue-page">
@@ -185,7 +214,7 @@ export default function CatalogManagerPage() {
       {/* TOOLBAR */}
       <div className="ue-toolbar">
         <div className="ue-tabs">
-          {['all', 'Basic', 'Premium', 'Exclusive'].map((tier) => (
+          {['all', ...TIER_KEYS].map((tier) => (
             <button
               key={tier}
               type="button"
@@ -250,7 +279,14 @@ export default function CatalogManagerPage() {
                       </div>
                     </td>
                     <td>
-                      <span className="ue-pill ue-pill-neutral">{p.category}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                        <span className="ue-pill ue-pill-neutral">{p.category}</span>
+                        {p.useCustomPrice && (
+                          <span className="ue-pill ue-pill-warn" style={{ fontSize: '10.5px', padding: '1px 6px' }}>
+                            Override
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td>
                       <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
@@ -275,8 +311,18 @@ export default function CatalogManagerPage() {
                         )}
                       </div>
                     </td>
-                    <td className="ue-num" style={{ textAlign: 'right', fontWeight: 600 }}>
-                      Rp {Number(p.price || 0).toLocaleString('id-ID')}
+                    <td className="ue-num" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <div style={{ fontWeight: 600 }}>
+                        Rp {Number(p.price || 0).toLocaleString('id-ID')}
+                      </div>
+                      {p.hasDiscount && (
+                        <div style={{ fontSize: '11px', color: '#94A3B8' }}>
+                          <span style={{ textDecoration: 'line-through' }}>
+                            Rp {Number(p.originalPrice).toLocaleString('id-ID')}
+                          </span>{' '}
+                          <span style={{ color: '#991B1B', fontWeight: 600 }}>-{p.discountPercent}%</span>
+                        </div>
+                      )}
                     </td>
                     <td>
                       <span
@@ -375,19 +421,108 @@ export default function CatalogManagerPage() {
               </div>
 
               <div className="ue-field">
-                <label>Tier & Harga Web</label>
+                <label>Tier</label>
                 <select
                   className="ue-select"
                   value={formData.category}
                   onChange={(e) => {
                     const cat = e.target.value;
-                    setFormData({ ...formData, category: cat, price: TIER_PRICES[cat] || 127000 });
+                    const tCfg = tierPricing[cat] || DEFAULT_TIER_PRICING[cat] || DEFAULT_TIER_PRICING.Basic;
+                    setFormData((prev) => ({
+                      ...prev,
+                      category: cat,
+                      customPrice: prev.useCustomPrice ? prev.customPrice : String(tCfg.price),
+                      customOriginalPrice: prev.useCustomPrice
+                        ? prev.customOriginalPrice
+                        : String(tCfg.originalPrice),
+                    }));
                   }}
                 >
-                  <option value="Basic">Basic (Rp 127.000)</option>
-                  <option value="Premium">Premium (Rp 199.000)</option>
-                  <option value="Exclusive">Exclusive (Rp 255.000)</option>
+                  {TIER_KEYS.map((tk) => {
+                    const tc = tierPricing[tk] || DEFAULT_TIER_PRICING[tk];
+                    return (
+                      <option key={tk} value={tk}>
+                        {tk} (Rp {Number(tc.price).toLocaleString('id-ID')}
+                        {tc.originalPrice > tc.price
+                          ? ` · Coret Rp ${Number(tc.originalPrice).toLocaleString('id-ID')}`
+                          : ''}
+                        )
+                      </option>
+                    );
+                  })}
                 </select>
+              </div>
+
+              {/* OVERRIDE HARGA PER PRODUK */}
+              <div
+                style={{
+                  border: '1px solid #E2E8F0',
+                  borderRadius: '11px',
+                  padding: '11px 13px',
+                  background: '#F8FAFC',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                }}
+              >
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#0F172A' }}>
+                      Override Harga Khusus Tema Ini
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#64748B' }}>
+                      {formData.useCustomPrice
+                        ? 'Aktif — menggunakan harga khusus di bawah'
+                        : `Mati — otomatis ikut Tier ${formData.category} (Rp ${Number(activeModalTier.price).toLocaleString('id-ID')})`}
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={formData.useCustomPrice}
+                    onChange={(e) =>
+                      setFormData((prev) => ({ ...prev, useCustomPrice: e.target.checked }))
+                    }
+                    style={{ width: '17px', height: '17px', accentColor: '#0F172A' }}
+                  />
+                </label>
+
+                {formData.useCustomPrice && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    <div className="ue-field">
+                      <label>Harga Coret (Rp)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1000"
+                        className="ue-input ue-num"
+                        value={formData.customOriginalPrice}
+                        onChange={(e) =>
+                          setFormData({ ...formData, customOriginalPrice: e.target.value })
+                        }
+                        placeholder="0 = tanpa coret"
+                      />
+                    </div>
+                    <div className="ue-field">
+                      <label>Harga Jual Khusus (Rp)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1000"
+                        className="ue-input ue-num"
+                        value={formData.customPrice}
+                        onChange={(e) => setFormData({ ...formData, customPrice: e.target.value })}
+                        required={formData.useCustomPrice}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="ue-field">

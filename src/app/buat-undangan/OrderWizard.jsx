@@ -26,8 +26,8 @@ import {
   calculateOrderPricing,
   computeAddonBreakdown,
   getEnabledFeatureFlags,
+  getTierAddonConfig,
   formatPromoLabel,
-  ADDON_PRICES,
 } from '../../lib/pricingEngine';
 import { getChannelMeta } from '../../lib/orderSchema';
 import { auth } from '../../lib/firebase';
@@ -45,7 +45,7 @@ const presetColors = [
   { name: 'Ungu', hex: '#A855F7' },
 ];
 
-const eventTags = ['Wedding', 'Birthday', 'Pawiwahan', 'Mepandes', 'Ceremony', 'Kustom'];
+const eventTags = ['Wedding', 'Birthday', 'Pawiwahan', 'Mepandes', 'Ceremony'];
 
 const hoursList = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
 const minutesList = ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'];
@@ -61,8 +61,8 @@ function OrderWizardContent({ salesMode = false }) {
   const DRAFT_KEY = isManualLink
     ? `dearadore_manual_${manualOrderId}`
     : salesMode
-    ? 'dearadore_sales_draft'
-    : 'dearadore_order_draft';
+      ? 'dearadore_sales_draft'
+      : 'dearadore_order_draft';
   const homePath = salesMode ? '/sales' : '/akun';
 
   const [selectedTheme, setSelectedTheme] = useState(null);
@@ -127,6 +127,9 @@ function OrderWizardContent({ salesMode = false }) {
                 name: found.name,
                 category: found.category,
                 basePrice: found.price,
+                originalPrice: found.originalPrice || 0,
+                hasDiscount: Boolean(found.hasDiscount),
+                allowPromoOnDiscounted: found.allowPromoOnDiscounted !== false,
                 essentialFeatures: found.features || DEFAULT_ESSENTIAL_FEATURES,
               });
               setCmsEssentialFeatures(found.features || DEFAULT_ESSENTIAL_FEATURES);
@@ -171,6 +174,9 @@ function OrderWizardContent({ salesMode = false }) {
   // State: Acara & Pemilik Acara
   const [eventHosts, setEventHosts] = useState(['']);
   const [selectedEventTag, setSelectedEventTag] = useState('Wedding');
+  const [customEventTags, setCustomEventTags] = useState([]);
+  const [customEventInput, setCustomEventInput] = useState('');
+  const [showCustomEventInput, setShowCustomEventInput] = useState(false);
 
   // State: Waktu / Jam Scrollable
   const [eventHour, setEventHour] = useState('18');
@@ -210,7 +216,6 @@ function OrderWizardContent({ salesMode = false }) {
     bankName: 'BCA',
     accountNumber: '',
     accountHolder: '',
-    giftPhysicalAddress: '',
     additionalButtons: [],
 
     dresscodeText: '',
@@ -269,6 +274,16 @@ function OrderWizardContent({ salesMode = false }) {
         if (parsed.formData) setFormData((prev) => ({ ...prev, ...parsed.formData }));
         if (parsed.eventHosts && Array.isArray(parsed.eventHosts)) setEventHosts(parsed.eventHosts);
         if (parsed.selectedEventTag) setSelectedEventTag(parsed.selectedEventTag);
+        if (
+          parsed.formData?.eventType &&
+          !eventTags.includes(parsed.formData.eventType) &&
+          parsed.formData.eventType !== 'Kustom'
+        ) {
+          setCustomEventTags((prev) =>
+            prev.includes(parsed.formData.eventType) ? prev : [...prev, parsed.formData.eventType]
+          );
+          setSelectedEventTag(parsed.formData.eventType);
+        }
         if (parsed.eventHour) setEventHour(parsed.eventHour);
         if (parsed.eventMinute) setEventMinute(parsed.eventMinute);
         if (parsed.eventTimezone) setEventTimezone(parsed.eventTimezone);
@@ -278,8 +293,16 @@ function OrderWizardContent({ salesMode = false }) {
         if (parsed.musicMode) setMusicMode(parsed.musicMode);
         if (parsed.musicData) setMusicData((prev) => ({ ...prev, ...parsed.musicData }));
         if (parsed.dresscodeColors) setDresscodeColors(parsed.dresscodeColors);
-        if (parsed.uploadedPhotos) setUploadedPhotos((prev) => ({ ...prev, ...parsed.uploadedPhotos }));
-        if (parsed.additionalFeatures) setAdditionalFeatures(parsed.additionalFeatures);
+        if (parsed.additionalFeatures) {
+          setAdditionalFeatures(parsed.additionalFeatures);
+          if (
+            parsed.additionalFeatures.rsvp ||
+            parsed.additionalFeatures.qrCheckin ||
+            parsed.additionalFeatures.menuSelection
+          ) {
+            setGuestbookOpen(true);
+          }
+        }
 
         if (parsed.paymentMethod) setPaymentMethod(parsed.paymentMethod);
         if (parsed.currentStage && !searchParams.get('stage')) setCurrentStage(parsed.currentStage);
@@ -326,11 +349,20 @@ function OrderWizardContent({ salesMode = false }) {
   // Handlers Jenis Acara
   const handleSelectTag = (tag) => {
     setSelectedEventTag(tag);
-    if (tag !== 'Kustom') {
-      setFormData((prev) => ({ ...prev, eventType: tag }));
-    } else {
-      setFormData((prev) => ({ ...prev, eventType: '' }));
+    setFormData((prev) => ({ ...prev, eventType: tag }));
+    setShowCustomEventInput(false);
+  };
+
+  const handleAddCustomEventTag = () => {
+    const label = customEventInput.trim();
+    if (!label) return;
+    if (!eventTags.some((t) => t.toLowerCase() === label.toLowerCase()) && !customEventTags.some((t) => t.toLowerCase() === label.toLowerCase())) {
+      setCustomEventTags((prev) => [...prev, label]);
     }
+    setSelectedEventTag(label);
+    setFormData((prev) => ({ ...prev, eventType: label }));
+    setCustomEventInput('');
+    setShowCustomEventInput(false);
   };
 
   // Musik
@@ -347,14 +379,12 @@ function OrderWizardContent({ salesMode = false }) {
   const [dresscodeColors, setDresscodeColors] = useState([]);
   const [customColorHex, setCustomColorHex] = useState('#000000');
   const [customColorName, setCustomColorName] = useState('');
+  const [showCustomColorInput, setShowCustomColorInput] = useState(false);
 
   // Gallery
-  const [uploadedPhotos, setUploadedPhotos] = useState({
-    gallery: [],
-    videoTeaserUrl: '',
-  });
-
   const [clientPhotos, setClientPhotos] = useState([]);
+
+  const [guestbookOpen, setGuestbookOpen] = useState(false);
 
   // Fitur Tambahan (Addition) Checklist
   const [additionalFeatures, setAdditionalFeatures] = useState({
@@ -362,9 +392,11 @@ function OrderWizardContent({ salesMode = false }) {
     gift: false,
     dressCode: false,
     gallery: false,
+    rsvp: false,
     menuSelection: false,
     liveStreaming: false,
     qrCheckin: false,
+    video: false,
     customDomain: false,
   });
 
@@ -374,14 +406,21 @@ function OrderWizardContent({ salesMode = false }) {
   const [appliedPromo, setAppliedPromo] = useState(null);
   const [promoError, setPromoError] = useState('');
 
+  const isPromoBlockedByDiscount =
+    !isManualLink && Boolean(selectedTheme?.hasDiscount) && selectedTheme?.allowPromoOnDiscounted === false;
+
   const handleApplyPromo = async () => {
+    if (isPromoBlockedByDiscount) {
+      setPromoError('Kode promo tidak dapat digabung dengan tema yang sedang harga diskon.');
+      return;
+    }
     const code = promoCodeInput.trim().toUpperCase();
     if (!code) return;
-    
+
     setPromoError('');
 
     const res = await validatePromoCode(code);
-    
+
     if (res.success) {
       setAppliedPromo(res.promo ? { code, ...res.promo } : { code, discountPercent: res.discountPercent, promoType: 'percentage' });
     } else {
@@ -408,6 +447,26 @@ function OrderWizardContent({ salesMode = false }) {
     setAdditionalFeatures((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const isGuestbookActive =
+    guestbookOpen ||
+    additionalFeatures.rsvp ||
+    additionalFeatures.qrCheckin ||
+    additionalFeatures.menuSelection;
+
+  const toggleGuestbook = () => {
+    const nextOpen = !isGuestbookActive;
+    setGuestbookOpen(nextOpen);
+    if (!nextOpen) {
+      setAdditionalFeatures((prev) => ({
+        ...prev,
+        rsvp: false,
+        qrCheckin: false,
+        menuSelection: false,
+      }));
+      setFormData((prev) => ({ ...prev, rsvpAllowPlusOne: false }));
+    }
+  };
+
   const handleAddPresetColor = (preset) => {
     if (!dresscodeColors.some((c) => c.hex.toLowerCase() === preset.hex.toLowerCase())) {
       setDresscodeColors((prev) => [...prev, { id: Date.now(), name: preset.name, hex: preset.hex }]);
@@ -415,12 +474,17 @@ function OrderWizardContent({ salesMode = false }) {
   };
 
   const handleAddCustomColor = () => {
-    if (customColorHex) {
-      setDresscodeColors((prev) => [
-        ...prev,
-        { id: Date.now(), name: customColorName || customColorHex, hex: customColorHex },
-      ]);
+    if (!customColorHex) return;
+    const label = customColorName.trim() || customColorHex;
+    if (
+      !dresscodeColors.some(
+        (c) => c.hex.toLowerCase() === customColorHex.toLowerCase() && c.name.toLowerCase() === label.toLowerCase()
+      )
+    ) {
+      setDresscodeColors((prev) => [...prev, { id: Date.now(), name: label, hex: customColorHex }]);
     }
+    setCustomColorName('');
+    setShowCustomColorInput(false);
   };
 
   const handleRemoveColor = (id) => {
@@ -505,23 +569,16 @@ function OrderWizardContent({ salesMode = false }) {
         return 'Esensial: Artis dan Judul Lagu Musik wajib diisi.';
       }
 
-      // Video
-      if (isVideoEnabled && !formData.videoUrl?.trim() && !uploadedPhotos.videoTeaserUrl?.trim()) {
-        return 'Esensial: Tautan Video wajib diisi.';
-      }
-
       return null;
     }
     if (stage === 2) {
       if (additionalFeatures.dressCode && !formData.dresscodeText?.trim()) return 'Tambahan: Keterangan Dresscode wajib diisi.';
       if (additionalFeatures.liveStreaming && !formData.liveStreamingUrl?.trim()) return 'Tambahan: Link Live Streaming wajib diisi.';
       if (additionalFeatures.gallery && clientPhotos.length === 0) return 'Tambahan: Minimal 1 foto wajib diunggah untuk Galeri.';
+      if (additionalFeatures.video && !formData.videoUrl?.trim()) return 'Tambahan: Tautan Video wajib diisi.';
       if (additionalFeatures.gift) {
-        if (!formData.bankName?.trim() && !formData.giftPhysicalAddress?.trim()) {
-          return 'Tambahan: Data Rekening atau Alamat Fisik wajib diisi untuk Amplop Digital.';
-        }
-        if (formData.bankName?.trim() && (!formData.accountNumber?.trim() || !formData.accountHolder?.trim())) {
-          return 'Tambahan: Nomor Rekening dan Nama Pemilik Rekening wajib diisi.';
+        if (!formData.bankName?.trim() || !formData.accountNumber?.trim() || !formData.accountHolder?.trim()) {
+          return 'Tambahan: Bank/E-Wallet, Nomor Rekening, dan Atas Nama Rekening wajib diisi untuk Amplop Digital.';
         }
       }
       if (additionalFeatures.menuSelection) {
@@ -554,7 +611,29 @@ function OrderWizardContent({ salesMode = false }) {
   const baseThemePrice =
     isManualLink && typeof manualOrder?.customPrice === 'number'
       ? manualOrder.customPrice
-      : selectedTheme?.basePrice ?? 127000;
+      : selectedTheme?.basePrice ?? 89000;
+
+  const activeTier = selectedTheme?.category || 'Basic';
+  const tierAddonConfig = useMemo(() => getTierAddonConfig(activeTier), [activeTier]);
+
+  const renderAddonPriceBadge = (price) => {
+    if (!showBill) return null;
+    const isFree = price <= 0;
+    return (
+      <span
+        style={{
+          fontSize: '0.75rem',
+          fontWeight: 600,
+          color: isFree ? '#059669' : '#111827',
+          background: isFree ? '#ECFDF5' : '#F3F4F6',
+          padding: '0.2rem 0.55rem',
+          borderRadius: '4px',
+        }}
+      >
+        {isFree ? 'Gratis' : `+Rp ${price.toLocaleString('id-ID')}`}
+      </span>
+    );
+  };
 
   const activePlan = {
     id: 'base',
@@ -575,6 +654,7 @@ function OrderWizardContent({ salesMode = false }) {
     return computeAddonBreakdown(enabledFlags, additionalFeatures, {
       photoCount: clientPhotos.length,
       menuCategories: activeMenuCats,
+      tier: activeTier,
     });
   }, [
     showBill,
@@ -584,6 +664,7 @@ function OrderWizardContent({ salesMode = false }) {
     formData.menuMakananEnabled,
     formData.menuMinumanEnabled,
     formData.menuBeverageEnabled,
+    activeTier,
   ]);
 
   const pricing = useMemo(() => {
@@ -599,188 +680,197 @@ function OrderWizardContent({ salesMode = false }) {
   const appliedDiscountAmount = pricing.discountAmount;
 
   const buildOrderPayload = (status) => {
-      const payloadId = orderId || `ORD-DA-${Date.now().toString().slice(-6)}`;
-            const orderPayload = {
-              id: payloadId,
-              createdAt: new Date().toISOString(),
-              themeId: activeThemeId || selectedTheme?.id || 'unknown',
-              themeTitle: selectedTheme?.name || selectedTheme?.title || 'Dear Adore Theme',
-              themeCategory: formData.eventType || selectedTheme?.category || 'Invitation',
-              contactName: formData.contactName,
-              contactPhone: formData.contactPhone,
-      
-              essentialFeatures: {
-                acara: {
-                  active: true,
-                  eventName: formData.eventName.trim() || 'Undangan Acara',
-                  eventType: formData.eventType.trim() || 'Acara Spesial',
-                  eventHosts: eventHosts.filter(Boolean),
-                },
-                pesanUndangan: {
-                  active: true,
-                  guestGreetingFormat: formData.guestGreetingFormat,
-                  quotesMessage: formData.quotesMessage,
-                },
-                detailAcara: {
-                  active: true,
-                  eventDate: formData.eventDate,
-                  eventTime: formData.eventTime,
-                  eventVenue: formData.eventVenue,
-                  eventAddress: formData.eventAddress,
-                  eventMapsUrl: formData.eventMapsUrl,
-                },
-                rsvpUcapan: {
-                  active: true,
-                },
-                musik: {
-                  active: true,
-                  mode: musicMode,
-                  linkUrl: musicData.linkUrl,
-                  title:
-                    musicMode === 'manual'
-                      ? musicData.manualTitle || 'Lagu Pilihan'
-                      : musicData.linkUrl || 'Tautan Musik',
-                  artist: musicMode === 'manual' ? musicData.manualArtist || 'Artis' : 'Spotify / YouTube',
-                  startTime: Number(musicData.startTime) || 0,
-                  endTime: Number(musicData.endTime) || 90,
-                },
-              },
-      
-              additionalFeatures: {
-                countdownTimer: {
-                  active: additionalFeatures.countdownTimer,
-                  title: formData.countdownTitle,
-                  targetDate: formData.countdownTargetDate || formData.eventDate,
-                },
-                gift: {
-                  active: additionalFeatures.gift,
-                  bankName: formData.bankName,
-                  accountNumber: formData.accountNumber,
-                  accountHolder: formData.accountHolder,
-                  physicalAddress: formData.giftPhysicalAddress,
-                  buttons: formData.additionalButtons.filter((b) => b.label.trim() !== ''),
-                },
-                dressCode: {
-                  active: additionalFeatures.dressCode,
-                  text: formData.dresscodeText,
-                  colors: dresscodeColors,
-                },
-                gallery: {
-                  active: additionalFeatures.gallery,
-                  photosCount: clientPhotos.length,
-                  videoTeaserUrl: formData.videoUrl || uploadedPhotos.videoTeaserUrl,
-                },
-                menuSelection: {
-                  active: additionalFeatures.menuSelection,
-                  makanan: {
-                    enabled: formData.menuMakananEnabled,
-                    options: formData.menuMakananOptions,
-                  },
-                  minuman: {
-                    enabled: formData.menuMinumanEnabled,
-                    options: formData.menuMinumanOptions,
-                  },
-                  beverage: {
-                    enabled: formData.menuBeverageEnabled,
-                    options: formData.menuBeverageOptions,
-                  },
-                  options:
-                    [
-                      formData.menuMakananEnabled && formData.menuMakananOptions ? `Makanan: ${formData.menuMakananOptions}` : '',
-                      formData.menuMinumanEnabled && formData.menuMinumanOptions ? `Minuman: ${formData.menuMinumanOptions}` : '',
-                      formData.menuBeverageEnabled && formData.menuBeverageOptions ? `Beverage: ${formData.menuBeverageOptions}` : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' | ') || formData.rsvpMenuOptions,
-                  askDietary: formData.rsvpAskDietary,
-                  askGuestCount: formData.rsvpAskGuestCount,
-                },
-                liveStreaming: {
-                  active: additionalFeatures.liveStreaming,
-                  platform: formData.liveStreamingPlatform,
-                  url: formData.liveStreamingUrl,
-                  time: formData.liveStreamingTime,
-                },
-                qrCheckin: {
-                  active: additionalFeatures.qrCheckin,
-                  enabled: additionalFeatures.qrCheckin,
-                },
-                customDomain: {
-                  active: additionalFeatures.customDomain,
-                  domainName: formData.customDomainName || '',
-                },
-                enableVideo: !!(formData.videoUrl || uploadedPhotos.videoTeaserUrl),
-                videoUrl: formData.videoUrl || uploadedPhotos.videoTeaserUrl,
-              },
-      
-              // Flat fields untuk kompatibilitas /akun & /admin
-              videoUrl: formData.videoUrl || uploadedPhotos.videoTeaserUrl,
-              selectedEssentialFeatures: cmsEssentialFeatures,
-              eventName: formData.eventName.trim() || 'Undangan Acara',
-              eventType: formData.eventType.trim() || 'Acara',
-              birthdayPersonName: eventHosts.filter(Boolean).join(' & ') || formData.eventName || 'Pemilik Acara',
-              quotesMessage: formData.quotesMessage,
-              eventDate: formData.eventDate,
-              eventTime: formData.eventTime,
-              eventVenue: formData.eventVenue,
-              eventAddress: formData.eventAddress,
-              eventMapsUrl: formData.eventMapsUrl,
-              whatsapp: '',
-              dresscodeText: formData.dresscodeText,
-              dresscodeColors: dresscodeColors,
-              musicTitle:
-                musicMode === 'manual'
-                  ? musicData.manualTitle || 'Lagu Pilihan'
-                  : musicData.linkUrl || 'Tautan Musik',
-              musicArtist: musicMode === 'manual' ? musicData.manualArtist || 'Artis' : 'Spotify / YouTube',
-              musicType: musicMode,
-              package: {
-                ...activePlan,
-                basePrice: pricing.basePrice,
-                additionalFeaturesPrice: pricing.addonTotal,
-                totalPrice: pricing.grandTotal,
-                price: pricing.grandTotal,
-              },
-              basePrice: pricing.basePrice,
-              addonPrice: pricing.addonTotal,
-              totalPrice: pricing.grandTotal,
-              packagePrice: pricing.basePrice,
-              additionalFeaturesPrice: pricing.addonTotal,
-              additionalCostDetails: additionalCostDetails,
-              promoApplied: appliedPromo,
-              paymentMethod: {
-                id: paymentMethod,
-                name:
-                  paymentMethod === 'bank_transfer'
-                    ? 'Bank Transfer (VA)'
-                    : paymentMethod === 'gopay'
-                    ? 'GoPay'
-                    : 'QRIS',
-              },
-              rawDraftData: {
-                formData,
-                eventHosts,
-                selectedEventTag,
-                eventHour,
-                eventMinute,
-                eventTimezone,
-                isUntilDone,
-                eventEndHour,
-                eventEndMinute,
-                musicMode,
-                musicData,
-                dresscodeColors,
-                uploadedPhotos,
-                additionalFeatures,
-                paymentMethod,
-                currentStage
-              },
-              status: status,
-            };
-      return orderPayload;
-    };
+    const payloadId = orderId || `ORD-DA-${Date.now().toString().slice(-6)}`;
+    const orderPayload = {
+      id: payloadId,
+      createdAt: new Date().toISOString(),
+      themeId: activeThemeId || selectedTheme?.id || 'unknown',
+      themeTitle: selectedTheme?.name || selectedTheme?.title || 'Dear Adore Theme',
+      themeCategory: selectedTheme?.category || 'Basic',
+      contactName: formData.contactName,
+      contactPhone: formData.contactPhone,
 
-  
+      essentialFeatures: {
+        acara: {
+          active: true,
+          eventName: formData.eventName.trim() || 'Undangan Acara',
+          eventType: formData.eventType.trim() || 'Acara Spesial',
+          eventHosts: eventHosts.filter(Boolean),
+        },
+        pesanUndangan: {
+          active: true,
+          guestGreetingFormat: formData.guestGreetingFormat,
+          quotesMessage: formData.quotesMessage,
+        },
+        detailAcara: {
+          active: true,
+          eventDate: formData.eventDate,
+          eventTime: formData.eventTime,
+          eventVenue: formData.eventVenue,
+          eventAddress: formData.eventAddress,
+          eventMapsUrl: formData.eventMapsUrl,
+        },
+        rsvpUcapan: {
+          active: additionalFeatures.rsvp,
+          allowPlusOne: additionalFeatures.rsvp && formData.rsvpAllowPlusOne,
+          maxPlusOne:
+            additionalFeatures.rsvp && formData.rsvpAllowPlusOne ? Number(formData.rsvpMaxPlusOne) || 1 : 0,
+        },
+        musik: {
+          active: true,
+          mode: musicMode,
+          linkUrl: musicData.linkUrl,
+          title:
+            musicMode === 'manual'
+              ? musicData.manualTitle || 'Lagu Pilihan'
+              : musicData.linkUrl || 'Tautan Musik',
+          artist: musicMode === 'manual' ? musicData.manualArtist || 'Artis' : 'Spotify / YouTube',
+          startTime: Number(musicData.startTime) || 0,
+          endTime: Number(musicData.endTime) || 90,
+        },
+      },
+
+      additionalFeatures: {
+        countdownTimer: {
+          active: additionalFeatures.countdownTimer,
+          title: formData.countdownTitle,
+          targetDate: formData.countdownTargetDate || formData.eventDate,
+        },
+        gift: {
+          active: additionalFeatures.gift,
+          bankName: formData.bankName,
+          accountNumber: formData.accountNumber,
+          accountHolder: formData.accountHolder,
+          buttons: formData.additionalButtons.filter((b) => b.label.trim() !== ''),
+        },
+        dressCode: {
+          active: additionalFeatures.dressCode,
+          text: formData.dresscodeText,
+          colors: dresscodeColors,
+        },
+        gallery: {
+          active: additionalFeatures.gallery,
+          photosCount: clientPhotos.length,
+        },
+        rsvp: {
+          active: additionalFeatures.rsvp,
+          allowPlusOne: formData.rsvpAllowPlusOne,
+          maxPlusOne: Number(formData.rsvpMaxPlusOne) || 1,
+        },
+        menuSelection: {
+          active: additionalFeatures.menuSelection,
+          makanan: {
+            enabled: formData.menuMakananEnabled,
+            options: formData.menuMakananOptions,
+          },
+          minuman: {
+            enabled: formData.menuMinumanEnabled,
+            options: formData.menuMinumanOptions,
+          },
+          beverage: {
+            enabled: formData.menuBeverageEnabled,
+            options: formData.menuBeverageOptions,
+          },
+          options:
+            [
+              formData.menuMakananEnabled && formData.menuMakananOptions ? `Makanan: ${formData.menuMakananOptions}` : '',
+              formData.menuMinumanEnabled && formData.menuMinumanOptions ? `Minuman: ${formData.menuMinumanOptions}` : '',
+              formData.menuBeverageEnabled && formData.menuBeverageOptions ? `Beverage: ${formData.menuBeverageOptions}` : '',
+            ]
+              .filter(Boolean)
+              .join(' | ') || formData.rsvpMenuOptions,
+          askDietary: formData.rsvpAskDietary,
+          askGuestCount: formData.rsvpAskGuestCount,
+        },
+        liveStreaming: {
+          active: additionalFeatures.liveStreaming,
+          platform: formData.liveStreamingPlatform,
+          url: formData.liveStreamingUrl,
+          time: formData.liveStreamingTime,
+        },
+        qrCheckin: {
+          active: additionalFeatures.qrCheckin,
+          enabled: additionalFeatures.qrCheckin,
+        },
+        customDomain: {
+          active: additionalFeatures.customDomain,
+          domainName: formData.customDomainName || '',
+        },
+        video: {
+          active: additionalFeatures.video,
+          url: additionalFeatures.video ? formData.videoUrl : '',
+        },
+        enableVideo: additionalFeatures.video && Boolean(formData.videoUrl?.trim()),
+        videoUrl: additionalFeatures.video ? formData.videoUrl : '',
+      },
+
+      // Flat fields untuk kompatibilitas /akun & /admin
+      videoUrl: additionalFeatures.video ? formData.videoUrl : '',
+      selectedEssentialFeatures: cmsEssentialFeatures,
+      eventName: formData.eventName.trim() || 'Undangan Acara',
+      eventType: formData.eventType.trim() || 'Acara',
+      birthdayPersonName: eventHosts.filter(Boolean).join(' & ') || formData.eventName || 'Pemilik Acara',
+      quotesMessage: formData.quotesMessage,
+      eventDate: formData.eventDate,
+      eventTime: formData.eventTime,
+      eventVenue: formData.eventVenue,
+      eventAddress: formData.eventAddress,
+      eventMapsUrl: formData.eventMapsUrl,
+      whatsapp: '',
+      dresscodeText: formData.dresscodeText,
+      dresscodeColors: dresscodeColors,
+      musicTitle:
+        musicMode === 'manual'
+          ? musicData.manualTitle || 'Lagu Pilihan'
+          : musicData.linkUrl || 'Tautan Musik',
+      musicArtist: musicMode === 'manual' ? musicData.manualArtist || 'Artis' : 'Spotify / YouTube',
+      musicType: musicMode,
+      package: {
+        ...activePlan,
+        basePrice: pricing.basePrice,
+        additionalFeaturesPrice: pricing.addonTotal,
+        totalPrice: pricing.grandTotal,
+        price: pricing.grandTotal,
+      },
+      basePrice: pricing.basePrice,
+      addonPrice: pricing.addonTotal,
+      totalPrice: pricing.grandTotal,
+      packagePrice: pricing.basePrice,
+      additionalFeaturesPrice: pricing.addonTotal,
+      additionalCostDetails: additionalCostDetails,
+      promoApplied: appliedPromo,
+      paymentMethod: {
+        id: paymentMethod,
+        name:
+          paymentMethod === 'bank_transfer'
+            ? 'Bank Transfer (VA)'
+            : paymentMethod === 'gopay'
+              ? 'GoPay'
+              : 'QRIS',
+      },
+      rawDraftData: {
+        formData,
+        eventHosts,
+        selectedEventTag,
+        eventHour,
+        eventMinute,
+        eventTimezone,
+        isUntilDone,
+        eventEndHour,
+        eventEndMinute,
+        musicMode,
+        musicData,
+        dresscodeColors,
+        additionalFeatures,
+        paymentMethod,
+        currentStage
+      },
+      status: status,
+    };
+    return orderPayload;
+  };
+
+
   // Shared Cloudinary photo uploader (replaces duplicated loops in exit-save and submit)
   const uploadClientPhotos = async (targetOrderId, notifyErrors = false) => {
     const uploadedUrls = [];
@@ -854,7 +944,7 @@ function OrderWizardContent({ salesMode = false }) {
             const p = JSON.parse(saved);
             if (p.id) targetId = p.id;
           }
-        } catch (e) {}
+        } catch (e) { }
       }
 
       if (targetId && !isManualLink) {
@@ -965,7 +1055,7 @@ function OrderWizardContent({ salesMode = false }) {
 
   return (
     <div style={{ maxWidth: '720px', width: '100%', margin: '0 auto', padding: '1.5rem 1rem 7.5rem' }}>
-      
+
       {/* EXIT MODAL */}
       {showExitModal && (
         <div style={{ position: 'fixed', inset: 0, zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.5)' }}>
@@ -1060,14 +1150,14 @@ function OrderWizardContent({ salesMode = false }) {
         >
           {(showBill
             ? [
-                { step: 1, title: 'Esensial' },
-                { step: 2, title: 'Tambahan' },
-                { step: 3, title: 'Bayar' },
-              ]
+              { step: 1, title: 'Esensial' },
+              { step: 2, title: 'Tambahan' },
+              { step: 3, title: 'Bayar' },
+            ]
             : [
-                { step: 1, title: 'Esensial' },
-                { step: 2, title: 'Tambahan' },
-              ]
+              { step: 1, title: 'Esensial' },
+              { step: 2, title: 'Tambahan' },
+            ]
           ).map((item) => (
             <button
               key={item.step}
@@ -1290,14 +1380,14 @@ function OrderWizardContent({ salesMode = false }) {
                 />
               </div>
 
-              {/* Jenis Acara: List berdasarkan tag & fill form */}
+              {/* Jenis Acara: List berdasarkan tag & custom tag */}
               <div>
                 <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#374151', marginBottom: '0.35rem' }}>
                   Jenis Acara
                 </label>
                 {/* List Tag */}
-                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
-                  {eventTags.map((tag) => {
+                <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                  {[...eventTags, ...customEventTags].map((tag) => {
                     const isSelected = selectedEventTag === tag;
                     return (
                       <button
@@ -1320,24 +1410,78 @@ function OrderWizardContent({ salesMode = false }) {
                       </button>
                     );
                   })}
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomEventInput((prev) => !prev)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.3rem',
+                      padding: '0.35rem 0.75rem',
+                      borderRadius: '6px',
+                      border: '1px dashed',
+                      borderColor: showCustomEventInput ? '#111827' : '#D1D5DB',
+                      background: showCustomEventInput ? '#F3F4F6' : '#FFFFFF',
+                      color: '#111827',
+                      fontSize: '0.78rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Plus size={12} />
+                    <span>Custom</span>
+                  </button>
                 </div>
-                {/* Fill form Jenis Acara */}
-                <input
-                  type="text"
-                  name="eventType"
-                  value={formData.eventType}
-                  onChange={handleInputChange}
-                  placeholder="Ketik di sini..."
-                  style={{
-                    width: '100%',
-                    padding: '0.6rem 0.85rem',
-                    border: '1px solid #D1D5DB',
-                    borderRadius: '8px',
-                    fontSize: '0.85rem',
-                    outline: 'none',
-                    background: '#FAFAFA',
-                  }}
-                />
+
+                {showCustomEventInput && (
+                  <div
+                    style={{
+                      marginTop: '0.6rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.45rem',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <input
+                      type="text"
+                      value={customEventInput}
+                      onChange={(e) => setCustomEventInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddCustomEventTag();
+                        }
+                      }}
+                      placeholder="Nama jenis acara (misal: Engagement, Khitanan)"
+                      style={{
+                        flex: '1 1 200px',
+                        padding: '0.48rem 0.75rem',
+                        border: '1px solid #D1D5DB',
+                        borderRadius: '6px',
+                        fontSize: '0.82rem',
+                        outline: 'none',
+                        background: '#FAFAFA',
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddCustomEventTag}
+                      style={{
+                        padding: '0.48rem 0.85rem',
+                        borderRadius: '6px',
+                        border: 'none',
+                        background: '#111827',
+                        color: '#FFFFFF',
+                        fontSize: '0.8rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Tambah
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Pemilik Acara (Dinamis dengan tombol +) */}
@@ -1731,144 +1875,7 @@ function OrderWizardContent({ salesMode = false }) {
             </div>
           </div>
 
-          {/* 4. RSVP / Ucapan */}
-          <div
-            style={{
-              background: '#FFFFFF',
-              border: '1px solid #E5E7EB',
-              borderRadius: '12px',
-              padding: '1.25rem',
-              marginBottom: '1rem',
-            }}
-          >
-            <h3 style={{ margin: '0 0 0.45rem', fontSize: '1rem', fontWeight: 700, color: '#111827' }}>
-              4. RSVP / Ucapan
-            </h3>
-            
-            <p style={{ margin: '0 0 1rem', fontSize: '0.825rem', color: '#6B7280', lineHeight: 1.5 }}>
-              Form konfirmasi kehadiran (RSVP) dan buku doa/ucapan otomatis aktif pada website undangan.
-            </p>
-
-            {/* Konfirmasi Fitur Tambahan Tamu / +1 */}
-            <div
-              style={{
-                border: '1px solid',
-                borderColor: formData.rsvpAllowPlusOne ? '#111827' : '#E5E7EB',
-                borderRadius: '10px',
-                padding: '0.85rem',
-                background: formData.rsvpAllowPlusOne ? '#FAFAFA' : '#FFFFFF',
-                marginBottom: '1rem',
-                transition: 'all 0.2s ease',
-              }}
-            >
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '0.65rem',
-                  cursor: 'pointer',
-                  userSelect: 'none',
-                }}
-              >
-                <input
-                  type="checkbox"
-                  name="rsvpAllowPlusOne"
-                  checked={formData.rsvpAllowPlusOne}
-                  onChange={(e) => setFormData((prev) => ({ ...prev, rsvpAllowPlusOne: e.target.checked }))}
-                  style={{ width: '16px', height: '16px', marginTop: '0.15rem', accentColor: '#111827', cursor: 'pointer' }}
-                />
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: '0.85rem', fontWeight: 600, color: '#111827' }}>
-                    Izinkan Tamu Membawa Pendamping (+1 / Pax Tambahan)
-                  </div>
-                  <div style={{ fontSize: '0.775rem', color: '#6B7280', marginTop: '0.2rem' }}>
-                    Tamu dapat mengonfirmasi apakah hadir sendiri atau bersama pendamping/keluarga.
-                  </div>
-                </div>
-              </label>
-
-              {/* Jika +1 diaktifkan, tentukan batas maksimal */}
-              {formData.rsvpAllowPlusOne && (
-                <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #E5E7EB' }}>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#374151', marginBottom: '0.35rem' }}>
-                    Batas Maksimal Pendamping per Undangan
-                  </label>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', maxWidth: '320px' }}>
-                    <input
-                      type="number"
-                      name="rsvpMaxPlusOne"
-                      min={1}
-                      max={10}
-                      value={formData.rsvpMaxPlusOne}
-                      onChange={handleInputChange}
-                      style={{
-                        width: '75px',
-                        padding: '0.55rem 0.65rem',
-                        border: '1px solid #D1D5DB',
-                        borderRadius: '6px',
-                        fontSize: '0.85rem',
-                        fontWeight: 600,
-                        textAlign: 'center',
-                        background: '#FFFFFF',
-                        color: '#111827',
-                        outline: 'none',
-                      }}
-                    />
-                    <span style={{ fontSize: '0.8rem', color: '#4B5563' }}>
-                      Orang (Maks. {formData.rsvpMaxPlusOne} pendamping per tamu)
-                    </span>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Info Catatan Menu Selection */}
-            <div
-              style={{
-                background: '#F9FAFB',
-                border: '1px solid #E5E7EB',
-                borderRadius: '10px',
-                padding: '0.85rem 1rem',
-                marginBottom: '1rem',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'flex-start',
-                gap: '0.65rem',
-              }}
-            >
-              <div>
-                <strong style={{ display: 'block', fontSize: '0.8rem', color: '#111827', marginBottom: '0.2rem' }}>
-                  Ingin Tamu & Pendamping Memilih Menu Makanan?
-                </strong>
-                <p style={{ margin: 0, fontSize: '0.775rem', color: '#4B5563', lineHeight: 1.45 }}>
-                  Jika acara Anda menyajikan pilihan set menu (misal: Daging / Ayam / Vegetarian / Kids), aktifkan fitur <strong>Menu Selection</strong> di tahap <strong>Tambahan</strong>.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => goToStage(2)}
-                style={{
-                  whiteSpace: 'nowrap',
-                  padding: '0.45rem 0.85rem',
-                  fontSize: '0.75rem',
-                  fontWeight: 600,
-                  color: '#111827',
-                  background: '#FFFFFF',
-                  border: '1px solid #D1D5DB',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.35rem',
-                }}
-              >
-                <span>Pilih di Tambahan</span>
-                <ArrowUpRight size={12} />
-              </button>
-            </div>
-          </div>
-
-          {/* 5. Musik */}
+          {/* 4. Musik */}
           <div
             style={{
               background: '#FFFFFF',
@@ -1879,7 +1886,7 @@ function OrderWizardContent({ salesMode = false }) {
             }}
           >
             <h3 style={{ margin: '0 0 0.85rem', fontSize: '1rem', fontWeight: 700, color: '#111827' }}>
-              5. Musik
+              4. Musik
             </h3>
 
             {/* Mode Tab */}
@@ -2003,70 +2010,6 @@ function OrderWizardContent({ salesMode = false }) {
               </div>
             )}
           </div>
-
-          {/* 6. Video (Esensial - Default) */}
-          {isVideoEnabled && (
-            <div
-              style={{
-                background: '#FFFFFF',
-                border: '1px solid #E5E7EB',
-                borderRadius: '12px',
-                padding: '1.25rem',
-                marginBottom: '1.5rem',
-              }}
-            >
-              <h3 style={{ margin: '0 0 0.85rem', fontSize: '1rem', fontWeight: 700, color: '#111827' }}>
-                6. Video
-              </h3>
-
-              <p style={{ fontSize: '0.8rem', color: '#6B7280', margin: '0 0 1rem', lineHeight: 1.45 }}>
-                Sematkan tautan video momen spesial, prewedding, atau teaser acara (YouTube, Vimeo, dsb).
-              </p>
-
-              <div>
-                <label
-                  style={{
-                    display: 'block',
-                    fontSize: '0.8rem',
-                    fontWeight: 600,
-                    color: '#374151',
-                    marginBottom: '0.35rem',
-                  }}
-                >
-                  Tautan Video (YouTube / Vimeo / Video URL)
-                </label>
-                <input
-                  type="url"
-                  placeholder="Ketik di sini..."
-                  value={formData.videoUrl}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setFormData((prev) => ({ ...prev, videoUrl: val }));
-                    setUploadedPhotos((prev) => ({ ...prev, videoTeaserUrl: val }));
-                  }}
-                  style={{
-                    width: '100%',
-                    padding: '0.65rem 0.85rem',
-                    border: '1px solid #D1D5DB',
-                    borderRadius: '8px',
-                    fontSize: '0.85rem',
-                    outline: 'none',
-                    background: '#FAFAFA',
-                  }}
-                />
-                <span
-                  style={{
-                    display: 'block',
-                    fontSize: '0.72rem',
-                    color: '#9CA3AF',
-                    marginTop: '0.35rem',
-                  }}
-                >
-                  💡 Video akan ditampilkan di dalam undangan digital Anda.
-                </span>
-              </div>
-            </div>
-          )}
         </motion.div>
       )}
 
@@ -2076,348 +2019,888 @@ function OrderWizardContent({ salesMode = false }) {
       {currentStage === 2 && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', marginBottom: '1.5rem' }}>
-            {/* 1. Countdown Timer */}
+            {/* 1. Guestbook (RSVP, QR Code Check-in & Menu Selection) */}
+            {(() => {
+              const isGuestbookAllFree =
+                (!isQrCheckinEnabled || tierAddonConfig.prices.qrCheckin === 0) &&
+                (!isMenuSelectionEnabled || tierAddonConfig.prices.menuSelection === 0);
+              const guestbookTotal =
+                (additionalFeatures.qrCheckin && isQrCheckinEnabled ? tierAddonConfig.prices.qrCheckin : 0) +
+                (additionalFeatures.menuSelection && isMenuSelectionEnabled ? tierAddonConfig.prices.menuSelection : 0);
+
+              return (
+                <div
+                  style={{
+                    background: '#FFFFFF',
+                    border: '1px solid',
+                    borderColor: isGuestbookActive ? '#111827' : '#E5E7EB',
+                    borderRadius: '12px',
+                    padding: '1rem',
+                  }}
+                >
+                  <label
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.65rem',
+                      fontSize: '0.9rem',
+                      fontWeight: 600,
+                      color: '#111827',
+                      cursor: 'pointer',
+                      userSelect: 'none',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                      <input
+                        type="checkbox"
+                        checked={isGuestbookActive}
+                        onChange={toggleGuestbook}
+                        style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#111827' }}
+                      />
+                      <span>Guestbook</span>
+                    </div>
+                    {showBill && (
+                      isGuestbookAllFree || guestbookTotal > 0 || additionalFeatures.rsvp ? (
+                        renderAddonPriceBadge(isGuestbookAllFree ? 0 : guestbookTotal)
+                      ) : (
+                        <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#6B7280', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
+                          Opsional
+                        </span>
+                      )
+                    )}
+                  </label>
+
+                  {isGuestbookActive && (
+                    <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #F3F4F6', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                      {/* Sub-opsi 1: RSVP */}
+                      <div
+                        style={{
+                          border: '1px solid',
+                          borderColor: additionalFeatures.rsvp ? '#111827' : '#E5E7EB',
+                          borderRadius: '10px',
+                          padding: '0.85rem',
+                          background: '#FAFAFA',
+                        }}
+                      >
+                        <label
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '0.65rem',
+                            fontSize: '0.85rem',
+                            fontWeight: 600,
+                            color: '#111827',
+                            cursor: 'pointer',
+                            userSelect: 'none',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                            <input
+                              type="checkbox"
+                              checked={additionalFeatures.rsvp}
+                              onChange={() => toggleFeature('rsvp')}
+                              style={{ width: '15px', height: '15px', cursor: 'pointer', accentColor: '#111827' }}
+                            />
+                            <span>RSVP</span>
+                          </div>
+                          {renderAddonPriceBadge(0)}
+                        </label>
+
+                        {additionalFeatures.rsvp && (
+                          <div style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid #E5E7EB' }}>
+                            <label
+                              style={{
+                                display: 'flex',
+                                alignItems: 'flex-start',
+                                gap: '0.6rem',
+                                cursor: 'pointer',
+                                userSelect: 'none',
+                              }}
+                            >
+                              <input
+                                type="checkbox"
+                                name="rsvpAllowPlusOne"
+                                checked={formData.rsvpAllowPlusOne}
+                                onChange={(e) => setFormData((prev) => ({ ...prev, rsvpAllowPlusOne: e.target.checked }))}
+                                style={{ width: '15px', height: '15px', marginTop: '0.15rem', accentColor: '#111827', cursor: 'pointer' }}
+                              />
+                              <div style={{ flex: 1 }}>
+                                <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#111827' }}>
+                                  Izinkan Tamu Membawa Pendamping (+1 / Pax Tambahan)
+                                </div>
+                                <div style={{ fontSize: '0.75rem', color: '#6B7280', marginTop: '0.15rem' }}>
+                                  Tamu dapat mengonfirmasi apakah hadir sendiri atau bersama pendamping/keluarga.
+                                </div>
+                              </div>
+                            </label>
+
+                            {formData.rsvpAllowPlusOne && (
+                              <div style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid #E5E7EB' }}>
+                                <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#374151', marginBottom: '0.3rem' }}>
+                                  Batas Maksimal Pendamping per Undangan
+                                </label>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', maxWidth: '320px' }}>
+                                  <input
+                                    type="number"
+                                    name="rsvpMaxPlusOne"
+                                    min={1}
+                                    max={10}
+                                    value={formData.rsvpMaxPlusOne}
+                                    onChange={handleInputChange}
+                                    style={{
+                                      width: '72px',
+                                      padding: '0.45rem 0.6rem',
+                                      border: '1px solid #D1D5DB',
+                                      borderRadius: '6px',
+                                      fontSize: '0.82rem',
+                                      fontWeight: 600,
+                                      textAlign: 'center',
+                                      background: '#FFFFFF',
+                                      color: '#111827',
+                                      outline: 'none',
+                                    }}
+                                  />
+                                  <span style={{ fontSize: '0.78rem', color: '#4B5563' }}>
+                                    Orang (Maks. {formData.rsvpMaxPlusOne} pendamping per tamu)
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Sub-opsi 2: QR Code Check-in */}
+                      {isQrCheckinEnabled && (
+                        <div
+                          style={{
+                            border: '1px solid',
+                            borderColor: additionalFeatures.qrCheckin ? '#111827' : '#E5E7EB',
+                            borderRadius: '10px',
+                            padding: '0.85rem',
+                            background: '#FAFAFA',
+                          }}
+                        >
+                          <label
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '0.65rem',
+                              fontSize: '0.85rem',
+                              fontWeight: 600,
+                              color: '#111827',
+                              cursor: 'pointer',
+                              userSelect: 'none',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                              <input
+                                type="checkbox"
+                                checked={additionalFeatures.qrCheckin}
+                                onChange={() => toggleFeature('qrCheckin')}
+                                style={{ width: '15px', height: '15px', cursor: 'pointer', accentColor: '#111827' }}
+                              />
+                              <span>QR Code Check-in</span>
+                            </div>
+                            {renderAddonPriceBadge(tierAddonConfig.prices.qrCheckin)}
+                          </label>
+
+                          {additionalFeatures.qrCheckin && (
+                            <div style={{ marginTop: '0.65rem', paddingTop: '0.65rem', borderTop: '1px solid #E5E7EB', fontSize: '0.78rem', color: '#4B5563' }}>
+                              QR pass digital otomatis aktif untuk setiap tamu yang mengonfirmasi kehadiran.
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Sub-opsi 3: Menu Selection */}
+                      {isMenuSelectionEnabled && (
+                        <div
+                          style={{
+                            border: '1px solid',
+                            borderColor: additionalFeatures.menuSelection ? '#111827' : '#E5E7EB',
+                            borderRadius: '10px',
+                            padding: '0.85rem',
+                            background: '#FAFAFA',
+                          }}
+                        >
+                          <label
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '0.65rem',
+                              fontSize: '0.85rem',
+                              fontWeight: 600,
+                              color: '#111827',
+                              cursor: 'pointer',
+                              userSelect: 'none',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                              <input
+                                type="checkbox"
+                                checked={additionalFeatures.menuSelection}
+                                onChange={() => toggleFeature('menuSelection')}
+                                style={{ width: '15px', height: '15px', cursor: 'pointer', accentColor: '#111827' }}
+                              />
+                              <span>Menu Selection</span>
+                            </div>
+                            {renderAddonPriceBadge(tierAddonConfig.prices.menuSelection)}
+                          </label>
+
+                          {additionalFeatures.menuSelection && (
+                            <div style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid #E5E7EB' }}>
+                              <div style={{ marginBottom: '0.75rem' }}>
+                                <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#4B5563', marginBottom: '0.5rem' }}>
+                                  Kategori Pilihan Menu (Centang untuk aktifkan):
+                                </label>
+
+                                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
+                                  {/* Kolom 1: Makanan */}
+                                  <div
+                                    style={{
+                                      border: '1px solid',
+                                      borderColor: formData.menuMakananEnabled ? '#111827' : '#E5E7EB',
+                                      borderRadius: '8px',
+                                      padding: '0.75rem',
+                                      background: formData.menuMakananEnabled ? '#FFFFFF' : '#F9FAFB',
+                                      transition: 'all 0.2s ease',
+                                    }}
+                                  >
+                                    <label
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '0.45rem',
+                                        fontWeight: 600,
+                                        fontSize: '0.825rem',
+                                        color: formData.menuMakananEnabled ? '#111827' : '#9CA3AF',
+                                        cursor: 'pointer',
+                                        marginBottom: '0.45rem',
+                                        userSelect: 'none',
+                                      }}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={formData.menuMakananEnabled}
+                                        onChange={(e) =>
+                                          setFormData((prev) => ({ ...prev, menuMakananEnabled: e.target.checked }))
+                                        }
+                                        style={{ accentColor: '#111827', width: '15px', height: '15px', cursor: 'pointer' }}
+                                      />
+                                      <span>Makanan</span>
+                                    </label>
+                                    <input
+                                      type="text"
+                                      name="menuMakananOptions"
+                                      placeholder="Ketik di sini..."
+                                      value={formData.menuMakananOptions}
+                                      disabled={!formData.menuMakananEnabled}
+                                      onChange={handleInputChange}
+                                      style={{
+                                        width: '100%',
+                                        padding: '0.5rem 0.65rem',
+                                        border: '1px solid #D1D5DB',
+                                        borderRadius: '6px',
+                                        fontSize: '0.8rem',
+                                        background: formData.menuMakananEnabled ? '#FAFAFA' : '#F3F4F6',
+                                        color: formData.menuMakananEnabled ? '#111827' : '#9CA3AF',
+                                        cursor: formData.menuMakananEnabled ? 'text' : 'not-allowed',
+                                      }}
+                                    />
+                                  </div>
+
+                                  {/* Kolom 2: Minuman */}
+                                  <div
+                                    style={{
+                                      border: '1px solid',
+                                      borderColor: formData.menuMinumanEnabled ? '#111827' : '#E5E7EB',
+                                      borderRadius: '8px',
+                                      padding: '0.75rem',
+                                      background: formData.menuMinumanEnabled ? '#FFFFFF' : '#F9FAFB',
+                                      transition: 'all 0.2s ease',
+                                    }}
+                                  >
+                                    <label
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '0.45rem',
+                                        fontWeight: 600,
+                                        fontSize: '0.825rem',
+                                        color: formData.menuMinumanEnabled ? '#111827' : '#9CA3AF',
+                                        cursor: 'pointer',
+                                        marginBottom: '0.45rem',
+                                        userSelect: 'none',
+                                      }}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={formData.menuMinumanEnabled}
+                                        onChange={(e) =>
+                                          setFormData((prev) => ({ ...prev, menuMinumanEnabled: e.target.checked }))
+                                        }
+                                        style={{ accentColor: '#111827', width: '15px', height: '15px', cursor: 'pointer' }}
+                                      />
+                                      <span>Minuman</span>
+                                    </label>
+                                    <input
+                                      type="text"
+                                      name="menuMinumanOptions"
+                                      placeholder="Ketik di sini..."
+                                      value={formData.menuMinumanOptions}
+                                      disabled={!formData.menuMinumanEnabled}
+                                      onChange={handleInputChange}
+                                      style={{
+                                        width: '100%',
+                                        padding: '0.5rem 0.65rem',
+                                        border: '1px solid #D1D5DB',
+                                        borderRadius: '6px',
+                                        fontSize: '0.8rem',
+                                        background: formData.menuMinumanEnabled ? '#FAFAFA' : '#F3F4F6',
+                                        color: formData.menuMinumanEnabled ? '#111827' : '#9CA3AF',
+                                        cursor: formData.menuMinumanEnabled ? 'text' : 'not-allowed',
+                                      }}
+                                    />
+                                  </div>
+
+                                  {/* Kolom 3: Beverage */}
+                                  <div
+                                    style={{
+                                      border: '1px solid',
+                                      borderColor: formData.menuBeverageEnabled ? '#111827' : '#E5E7EB',
+                                      borderRadius: '8px',
+                                      padding: '0.75rem',
+                                      background: formData.menuBeverageEnabled ? '#FFFFFF' : '#F9FAFB',
+                                      transition: 'all 0.2s ease',
+                                    }}
+                                  >
+                                    <label
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '0.45rem',
+                                        fontWeight: 600,
+                                        fontSize: '0.825rem',
+                                        color: formData.menuBeverageEnabled ? '#111827' : '#9CA3AF',
+                                        cursor: 'pointer',
+                                        marginBottom: '0.45rem',
+                                        userSelect: 'none',
+                                      }}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={formData.menuBeverageEnabled}
+                                        onChange={(e) =>
+                                          setFormData((prev) => ({ ...prev, menuBeverageEnabled: e.target.checked }))
+                                        }
+                                        style={{ accentColor: '#111827', width: '15px', height: '15px', cursor: 'pointer' }}
+                                      />
+                                      <span>Beverage</span>
+                                    </label>
+                                    <input
+                                      type="text"
+                                      name="menuBeverageOptions"
+                                      placeholder="Ketik di sini..."
+                                      value={formData.menuBeverageOptions}
+                                      disabled={!formData.menuBeverageEnabled}
+                                      onChange={handleInputChange}
+                                      style={{
+                                        width: '100%',
+                                        padding: '0.5rem 0.65rem',
+                                        border: '1px solid #D1D5DB',
+                                        borderRadius: '6px',
+                                        fontSize: '0.8rem',
+                                        background: formData.menuBeverageEnabled ? '#FAFAFA' : '#F3F4F6',
+                                        color: formData.menuBeverageEnabled ? '#111827' : '#9CA3AF',
+                                        cursor: formData.menuBeverageEnabled ? 'text' : 'not-allowed',
+                                      }}
+                                    />
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div style={{ display: 'flex', gap: '1rem', marginTop: '0.75rem' }}>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', color: '#374151', cursor: 'pointer' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={formData.rsvpAskDietary}
+                                    onChange={(e) => setFormData((prev) => ({ ...prev, rsvpAskDietary: e.target.checked }))}
+                                    style={{ accentColor: '#111827' }}
+                                  />
+                                  <span>Kolom Alergi</span>
+                                </label>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', color: '#374151', cursor: 'pointer' }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={formData.rsvpAskGuestCount}
+                                    onChange={(e) => setFormData((prev) => ({ ...prev, rsvpAskGuestCount: e.target.checked }))}
+                                    style={{ accentColor: '#111827' }}
+                                  />
+                                  <span>Kolom Jumlah Pax (+1)</span>
+                                </label>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* 2. Countdown Timer */}
             {isCountdownEnabled && (
-            <div
-              style={{
-                background: '#FFFFFF',
-                border: '1px solid',
-                borderColor: additionalFeatures.countdownTimer ? '#111827' : '#E5E7EB',
-                borderRadius: '12px',
-                padding: '1rem',
-              }}
-            >
-              <label
+              <div
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '0.65rem',
-                  fontSize: '0.9rem',
-                  fontWeight: 600,
-                  color: '#111827',
-                  cursor: 'pointer',
-                  userSelect: 'none',
+                  background: '#FFFFFF',
+                  border: '1px solid',
+                  borderColor: additionalFeatures.countdownTimer ? '#111827' : '#E5E7EB',
+                  borderRadius: '12px',
+                  padding: '1rem',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                  <input
-                    type="checkbox"
-                    checked={additionalFeatures.countdownTimer}
-                    onChange={() => toggleFeature('countdownTimer')}
-                    style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#111827' }}
-                  />
-                  <span>Countdown Timer</span>
-                </div>
-                {showBill && (
-                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#059669', background: '#ECFDF5', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
-                    Rp 0
-                  </span>
-                )}
-              </label>
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.65rem',
+                    fontSize: '0.9rem',
+                    fontWeight: 600,
+                    color: '#111827',
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                    <input
+                      type="checkbox"
+                      checked={additionalFeatures.countdownTimer}
+                      onChange={() => toggleFeature('countdownTimer')}
+                      style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#111827' }}
+                    />
+                    <span>Countdown Timer</span>
+                  </div>
+                  {renderAddonPriceBadge(tierAddonConfig.prices.countdownTimer)}
+                </label>
 
-              {additionalFeatures.countdownTimer && (
-                <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #F3F4F6', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
-                      Judul Pengingat
-                    </label>
-                    <input
-                      type="text"
-                      name="countdownTitle"
-                      value={formData.countdownTitle}
-                      onChange={handleInputChange}
-                      style={{
-                        width: '100%',
-                        padding: '0.55rem 0.75rem',
-                        border: '1px solid #D1D5DB',
-                        borderRadius: '6px',
-                        fontSize: '0.85rem',
-                        background: '#FAFAFA',
-                      }}
-                    />
+                {additionalFeatures.countdownTimer && (
+                  <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #F3F4F6', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
+                        Judul Pengingat
+                      </label>
+                      <input
+                        type="text"
+                        name="countdownTitle"
+                        value={formData.countdownTitle}
+                        onChange={handleInputChange}
+                        style={{
+                          width: '100%',
+                          padding: '0.55rem 0.75rem',
+                          border: '1px solid #D1D5DB',
+                          borderRadius: '6px',
+                          fontSize: '0.85rem',
+                          background: '#FAFAFA',
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
+                        Target Waktu
+                      </label>
+                      <input
+                        type="datetime-local"
+                        name="countdownTargetDate"
+                        value={formData.countdownTargetDate}
+                        onChange={handleInputChange}
+                        style={{
+                          width: '100%',
+                          padding: '0.55rem 0.75rem',
+                          border: '1px solid #D1D5DB',
+                          borderRadius: '6px',
+                          fontSize: '0.85rem',
+                          background: '#FAFAFA',
+                        }}
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
-                      Target Waktu
-                    </label>
-                    <input
-                      type="datetime-local"
-                      name="countdownTargetDate"
-                      value={formData.countdownTargetDate}
-                      onChange={handleInputChange}
-                      style={{
-                        width: '100%',
-                        padding: '0.55rem 0.75rem',
-                        border: '1px solid #D1D5DB',
-                        borderRadius: '6px',
-                        fontSize: '0.85rem',
-                        background: '#FAFAFA',
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
             )}
 
             {/* 2. Dress Code */}
             {isDressCodeEnabled && (
-            <div
-              style={{
-                background: '#FFFFFF',
-                border: '1px solid',
-                borderColor: additionalFeatures.dressCode ? '#111827' : '#E5E7EB',
-                borderRadius: '12px',
-                padding: '1rem',
-              }}
-            >
-              <label
+              <div
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '0.65rem',
-                  fontSize: '0.9rem',
-                  fontWeight: 600,
-                  color: '#111827',
-                  cursor: 'pointer',
-                  userSelect: 'none',
+                  background: '#FFFFFF',
+                  border: '1px solid',
+                  borderColor: additionalFeatures.dressCode ? '#111827' : '#E5E7EB',
+                  borderRadius: '12px',
+                  padding: '1rem',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                  <input
-                    type="checkbox"
-                    checked={additionalFeatures.dressCode}
-                    onChange={() => toggleFeature('dressCode')}
-                    style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#111827' }}
-                  />
-                  <span>Dress Code</span>
-                </div>
-                {showBill && (
-                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#059669', background: '#ECFDF5', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
-                    Rp 0
-                  </span>
-                )}
-              </label>
-
-              {additionalFeatures.dressCode && (
-                <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #F3F4F6' }}>
-                  <div style={{ marginBottom: '0.75rem' }}>
-                    <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
-                      Panduan Dress Code
-                    </label>
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.65rem',
+                    fontSize: '0.9rem',
+                    fontWeight: 600,
+                    color: '#111827',
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
                     <input
-                      type="text"
-                      name="dresscodeText"
-                      placeholder="Ketik di sini..."
-                      value={formData.dresscodeText}
-                      onChange={handleInputChange}
-                      style={{
-                        width: '100%',
-                        padding: '0.55rem 0.75rem',
-                        border: '1px solid #D1D5DB',
-                        borderRadius: '6px',
-                        fontSize: '0.85rem',
-                        background: '#FAFAFA',
-                      }}
+                      type="checkbox"
+                      checked={additionalFeatures.dressCode}
+                      onChange={() => toggleFeature('dressCode')}
+                      style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#111827' }}
                     />
+                    <span>Dress Code</span>
                   </div>
+                  {renderAddonPriceBadge(tierAddonConfig.prices.dressCode)}
+                </label>
 
-                  {/* Color swatches */}
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.35rem' }}>
-                      Palet Warna Terpilih
-                    </label>
-                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
-                      {dresscodeColors.map((c) => (
-                        <div
-                          key={c.id}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.35rem',
-                            background: '#F9FAFB',
-                            border: '1px solid #E5E7EB',
-                            borderRadius: '6px',
-                            padding: '0.25rem 0.5rem',
-                            fontSize: '0.75rem',
-                          }}
-                        >
-                          <span style={{ width: '12px', height: '12px', borderRadius: '50%', background: c.hex, border: '1px solid #D1D5DB' }} />
-                          <span>{c.name}</span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveColor(c.id)}
-                            style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex' }}
-                          >
-                            <X size={12} color="#9CA3AF" />
-                          </button>
-                        </div>
-                      ))}
+                {additionalFeatures.dressCode && (
+                  <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #F3F4F6' }}>
+                    <div style={{ marginBottom: '0.75rem' }}>
+                      <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
+                        Panduan Dress Code
+                      </label>
+                      <input
+                        type="text"
+                        name="dresscodeText"
+                        placeholder="Ketik di sini..."
+                        value={formData.dresscodeText}
+                        onChange={handleInputChange}
+                        style={{
+                          width: '100%',
+                          padding: '0.55rem 0.75rem',
+                          border: '1px solid #D1D5DB',
+                          borderRadius: '6px',
+                          fontSize: '0.85rem',
+                          background: '#FAFAFA',
+                        }}
+                      />
                     </div>
 
-                    <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                      {presetColors.map((p) => (
+                    {/* Color swatches */}
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.35rem' }}>
+                        Palet Warna Terpilih
+                      </label>
+                      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
+                        {dresscodeColors.map((c) => (
+                          <div
+                            key={c.id}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.35rem',
+                              background: '#F9FAFB',
+                              border: '1px solid #E5E7EB',
+                              borderRadius: '6px',
+                              padding: '0.25rem 0.5rem',
+                              fontSize: '0.75rem',
+                            }}
+                          >
+                            <span style={{ width: '12px', height: '12px', borderRadius: '50%', background: c.hex, border: '1px solid #D1D5DB' }} />
+                            <span>{c.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveColor(c.id)}
+                              style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, display: 'flex' }}
+                            >
+                              <X size={12} color="#9CA3AF" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        {presetColors.map((p) => (
+                          <button
+                            key={p.name}
+                            type="button"
+                            onClick={() => handleAddPresetColor(p)}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.3rem',
+                              padding: '0.25rem 0.5rem',
+                              borderRadius: '4px',
+                              border: '1px solid #E5E7EB',
+                              background: '#FFFFFF',
+                              fontSize: '0.72rem',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: p.hex }} />
+                            <span>{p.name}</span>
+                          </button>
+                        ))}
                         <button
-                          key={p.name}
                           type="button"
-                          onClick={() => handleAddPresetColor(p)}
+                          onClick={() => setShowCustomColorInput((prev) => !prev)}
                           style={{
                             display: 'flex',
                             alignItems: 'center',
                             gap: '0.3rem',
                             padding: '0.25rem 0.5rem',
                             borderRadius: '4px',
-                            border: '1px solid #E5E7EB',
-                            background: '#FFFFFF',
+                            border: '1px dashed',
+                            borderColor: showCustomColorInput ? '#111827' : '#D1D5DB',
+                            background: showCustomColorInput ? '#F3F4F6' : '#FFFFFF',
                             fontSize: '0.72rem',
+                            fontWeight: 600,
+                            color: '#111827',
                             cursor: 'pointer',
                           }}
                         >
-                          <span style={{ width: '10px', height: '10px', borderRadius: '50%', background: p.hex }} />
-                          <span>{p.name}</span>
+                          <Plus size={11} />
+                          <span>Custom</span>
                         </button>
-                      ))}
+                      </div>
+
+                      {showCustomColorInput && (
+                        <div
+                          style={{
+                            marginTop: '0.6rem',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.45rem',
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <input
+                            type="color"
+                            value={customColorHex}
+                            onChange={(e) => setCustomColorHex(e.target.value)}
+                            aria-label="Pilih warna custom"
+                            style={{
+                              width: '34px',
+                              height: '32px',
+                              padding: '2px',
+                              border: '1px solid #D1D5DB',
+                              borderRadius: '6px',
+                              background: '#FFFFFF',
+                              cursor: 'pointer',
+                            }}
+                          />
+                          <input
+                            type="text"
+                            value={customColorName}
+                            onChange={(e) => setCustomColorName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddCustomColor();
+                              }
+                            }}
+                            placeholder="Nama warna (misal: Sage, Terracotta)"
+                            style={{
+                              flex: '1 1 160px',
+                              padding: '0.42rem 0.65rem',
+                              border: '1px solid #D1D5DB',
+                              borderRadius: '6px',
+                              fontSize: '0.8rem',
+                              background: '#FAFAFA',
+                            }}
+                          />
+                          <button
+                            type="button"
+                            onClick={handleAddCustomColor}
+                            style={{
+                              padding: '0.42rem 0.75rem',
+                              borderRadius: '6px',
+                              border: 'none',
+                              background: '#111827',
+                              color: '#FFFFFF',
+                              fontSize: '0.78rem',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Tambah
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
             )}
 
             {/* 3. Gallery */}
             {isGalleryEnabled && (
-            <div
-              style={{
-                background: '#FFFFFF',
-                border: '1px solid',
-                borderColor: additionalFeatures.gallery ? '#111827' : '#E5E7EB',
-                borderRadius: '12px',
-                padding: '1rem',
-              }}
-            >
-              <label
+              <div
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '0.65rem',
-                  fontSize: '0.9rem',
-                  fontWeight: 600,
-                  color: '#111827',
-                  cursor: 'pointer',
-                  userSelect: 'none',
+                  background: '#FFFFFF',
+                  border: '1px solid',
+                  borderColor: additionalFeatures.gallery ? '#111827' : '#E5E7EB',
+                  borderRadius: '12px',
+                  padding: '1rem',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                  <input
-                    type="checkbox"
-                    checked={additionalFeatures.gallery}
-                    onChange={() => toggleFeature('gallery')}
-                    style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#111827' }}
-                  />
-                  <span>Gallery</span>
-                </div>
-                {showBill && (
-                  <span
-                    style={{
-                      fontSize: '0.75rem',
-                      fontWeight: 600,
-                      color: clientPhotos.length > ADDON_PRICES.galleryFreePhotos ? '#111827' : '#059669',
-                      background: clientPhotos.length > ADDON_PRICES.galleryFreePhotos ? '#F3F4F6' : '#ECFDF5',
-                      padding: '0.2rem 0.55rem',
-                      borderRadius: '4px',
-                    }}
-                  >
-                    {clientPhotos.length > ADDON_PRICES.galleryFreePhotos
-                      ? `+Rp ${((clientPhotos.length - ADDON_PRICES.galleryFreePhotos) * ADDON_PRICES.galleryExtraPhoto).toLocaleString('id-ID')}`
-                      : `Rp 0 (Maks. ${ADDON_PRICES.galleryFreePhotos})`}
-                  </span>
-                )}
-              </label>
-
-              {additionalFeatures.gallery && (
-                <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #F3F4F6' }}>
-                  {showBill && (
-                    <div style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.65rem', lineHeight: 1.4 }}>
-                      Gratis hingga {ADDON_PRICES.galleryFreePhotos} foto. Jika lebih dari {ADDON_PRICES.galleryFreePhotos} foto, dikenakan biaya tambahan Rp {ADDON_PRICES.galleryExtraPhoto.toLocaleString('id-ID')} / foto.
-                      {clientPhotos.length > ADDON_PRICES.galleryFreePhotos && (
-                        <span style={{ display: 'block', color: '#B45309', fontWeight: 600, marginTop: '0.25rem' }}>
-                          {clientPhotos.length} foto ({ADDON_PRICES.galleryFreePhotos} gratis + {clientPhotos.length - ADDON_PRICES.galleryFreePhotos} foto tambahan = +Rp {((clientPhotos.length - ADDON_PRICES.galleryFreePhotos) * ADDON_PRICES.galleryExtraPhoto).toLocaleString('id-ID')})
-                        </span>
-                      )}
-                    </div>
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.65rem',
+                    fontSize: '0.9rem',
+                    fontWeight: 600,
+                    color: '#111827',
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                    <input
+                      type="checkbox"
+                      checked={additionalFeatures.gallery}
+                      onChange={() => toggleFeature('gallery')}
+                      style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#111827' }}
+                    />
+                    <span>Gallery</span>
+                  </div>
+                  {renderAddonPriceBadge(
+                    Math.max(0, clientPhotos.length - tierAddonConfig.galleryFreePhotos) *
+                    tierAddonConfig.galleryExtraPhoto
                   )}
-                  <label
-                    style={{
-                      width: '100%',
-                      padding: '0.75rem',
-                      border: '1px dashed #D1D5DB',
-                      borderRadius: '8px',
-                      background: '#FAFAFA',
-                      cursor: 'pointer',
-                      fontSize: '0.825rem',
-                      color: '#4B5563',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '0.4rem',
-                      marginBottom: '0.75rem',
-                    }}
-                  >
-                    <UploadCloud size={16} />
-                    <span>
-                      {clientPhotos.length > 0
-                        ? `${clientPhotos.length} Foto Ditambahkan`
-                        : 'Tambah Foto Galeri'}
-                    </span>
-                    <input type="file" multiple accept="image/*" onChange={handleFileSelect} style={{ display: 'none' }} />
-                  </label>
+                </label>
 
-                  {clientPhotos.length > 0 && (
-                    <div style={{ display: 'flex', gap: '10px', overflowX: 'auto', marginBottom: '1rem', paddingBottom: '0.5rem' }}>
-                      {clientPhotos.map((photo) => (
-                        <div key={photo.id} style={{ 
-                          minWidth: '100px', 
-                          border: photo.isMain ? '2px solid #D4AF37' : '1px solid #E5E7EB', 
-                          borderRadius: '8px',
-                          overflow: 'hidden',
-                          position: 'relative'
-                        }}>
-                          <img src={photo.previewUrl} alt={photo.fileName} style={{ width: '100px', height: '100px', objectFit: 'cover' }} />
-                          <button
-                            type="button"
-                            onClick={() => handleRemovePhoto(photo.id)}
-                            style={{ position: 'absolute', top: 4, right: 4, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
-                          >
-                            <X size={12} />
-                          </button>
-                          <div style={{ padding: '4px', textAlign: 'center', background: '#FAFAFA' }}>
-                            {photo.isMain ? (
-                              <span style={{ color: '#D4AF37', fontSize: '10px', fontWeight: 'bold' }}>★ Utama</span>
-                            ) : (
-                              <button type="button" onClick={() => handleSetMainPhoto(photo.id)} style={{ fontSize: '10px', background: 'none', border: 'none', color: '#059669', cursor: 'pointer', padding: 0 }}>
-                                Jadikan Utama
-                              </button>
-                            )}
+                {additionalFeatures.gallery && (
+                  <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #F3F4F6' }}>
+                    {showBill && (
+                      <div style={{ fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.65rem', lineHeight: 1.4 }}>
+                        Gratis hingga {tierAddonConfig.galleryFreePhotos} foto. Jika lebih dari {tierAddonConfig.galleryFreePhotos} foto, dikenakan biaya tambahan Rp {tierAddonConfig.galleryExtraPhoto.toLocaleString('id-ID')} / foto.
+                        {clientPhotos.length > tierAddonConfig.galleryFreePhotos && (
+                          <span style={{ display: 'block', color: '#B45309', fontWeight: 600, marginTop: '0.25rem' }}>
+                            {clientPhotos.length} foto ({tierAddonConfig.galleryFreePhotos} gratis + {clientPhotos.length - tierAddonConfig.galleryFreePhotos} foto tambahan = +Rp {((clientPhotos.length - tierAddonConfig.galleryFreePhotos) * tierAddonConfig.galleryExtraPhoto).toLocaleString('id-ID')})
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <label
+                      style={{
+                        width: '100%',
+                        padding: '0.75rem',
+                        border: '1px dashed #D1D5DB',
+                        borderRadius: '8px',
+                        background: '#FAFAFA',
+                        cursor: 'pointer',
+                        fontSize: '0.825rem',
+                        color: '#4B5563',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '0.4rem',
+                        marginBottom: '0.75rem',
+                      }}
+                    >
+                      <UploadCloud size={16} />
+                      <span>
+                        {clientPhotos.length > 0
+                          ? `${clientPhotos.length} Foto Ditambahkan`
+                          : 'Tambah Foto Galeri'}
+                      </span>
+                      <input type="file" multiple accept="image/*" onChange={handleFileSelect} style={{ display: 'none' }} />
+                    </label>
+
+                    {clientPhotos.length > 0 && (
+                      <div style={{ display: 'flex', gap: '10px', overflowX: 'auto', marginBottom: '1rem', paddingBottom: '0.5rem' }}>
+                        {clientPhotos.map((photo) => (
+                          <div key={photo.id} style={{
+                            minWidth: '100px',
+                            border: photo.isMain ? '2px solid #D4AF37' : '1px solid #E5E7EB',
+                            borderRadius: '8px',
+                            overflow: 'hidden',
+                            position: 'relative'
+                          }}>
+                            <img src={photo.previewUrl} alt={photo.fileName} style={{ width: '100px', height: '100px', objectFit: 'cover' }} />
+                            <button
+                              type="button"
+                              onClick={() => handleRemovePhoto(photo.id)}
+                              style={{ position: 'absolute', top: 4, right: 4, background: 'rgba(0,0,0,0.5)', color: '#fff', border: 'none', borderRadius: '50%', width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer' }}
+                            >
+                              <X size={12} />
+                            </button>
+                            <div style={{ padding: '4px', textAlign: 'center', background: '#FAFAFA' }}>
+                              {photo.isMain ? (
+                                <span style={{ color: '#D4AF37', fontSize: '10px', fontWeight: 'bold' }}>★ Utama</span>
+                              ) : (
+                                <button type="button" onClick={() => handleSetMainPhoto(photo.id)} style={{ fontSize: '10px', background: 'none', border: 'none', color: '#059669', cursor: 'pointer', padding: 0 }}>
+                                  Jadikan Utama
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
-                  <div>
+            {/* 4. Video */}
+            {isVideoEnabled && (
+              <div
+                style={{
+                  background: '#FFFFFF',
+                  border: '1px solid',
+                  borderColor: additionalFeatures.video ? '#111827' : '#E5E7EB',
+                  borderRadius: '12px',
+                  padding: '1rem',
+                }}
+              >
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.65rem',
+                    fontSize: '0.9rem',
+                    fontWeight: 600,
+                    color: '#111827',
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                    <input
+                      type="checkbox"
+                      checked={additionalFeatures.video}
+                      onChange={() => toggleFeature('video')}
+                      style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#111827' }}
+                    />
+                    <span>Video</span>
+                  </div>
+                  {renderAddonPriceBadge(tierAddonConfig.prices.video)}
+                </label>
+
+                {additionalFeatures.video && (
+                  <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #F3F4F6' }}>
                     <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
-                      Tautan Video Teaser (Opsional)
+                      Tautan Video (YouTube / Vimeo / Video URL)
                     </label>
                     <input
                       type="url"
+                      name="videoUrl"
                       placeholder="Ketik di sini..."
-                      value={uploadedPhotos.videoTeaserUrl}
-                      onChange={(e) =>
-                        setUploadedPhotos((prev) => ({ ...prev, videoTeaserUrl: e.target.value }))
-                      }
+                      value={formData.videoUrl}
+                      onChange={handleInputChange}
                       style={{
                         width: '100%',
                         padding: '0.55rem 0.75rem',
@@ -2428,61 +2911,168 @@ function OrderWizardContent({ salesMode = false }) {
                       }}
                     />
                   </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
             )}
 
-            {/* 4. Amplop Digital */}
+            {/* 5. Amplop Digital */}
             {isAmplopDigitalEnabled && (
-            <div
-              style={{
-                background: '#FFFFFF',
-                border: '1px solid',
-                borderColor: additionalFeatures.gift ? '#111827' : '#E5E7EB',
-                borderRadius: '12px',
-                padding: '1rem',
-              }}
-            >
-              <label
+              <div
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '0.65rem',
-                  fontSize: '0.9rem',
-                  fontWeight: 600,
-                  color: '#111827',
-                  cursor: 'pointer',
-                  userSelect: 'none',
+                  background: '#FFFFFF',
+                  border: '1px solid',
+                  borderColor: additionalFeatures.gift ? '#111827' : '#E5E7EB',
+                  borderRadius: '12px',
+                  padding: '1rem',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                  <input
-                    type="checkbox"
-                    checked={additionalFeatures.gift}
-                    onChange={() => toggleFeature('gift')}
-                    style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#111827' }}
-                  />
-                  <span>Amplop Digital</span>
-                </div>
-                {showBill && (
-                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
-                    +Rp 10.000
-                  </span>
-                )}
-              </label>
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.65rem',
+                    fontSize: '0.9rem',
+                    fontWeight: 600,
+                    color: '#111827',
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                    <input
+                      type="checkbox"
+                      checked={additionalFeatures.gift}
+                      onChange={() => toggleFeature('gift')}
+                      style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#111827' }}
+                    />
+                    <span>Amplop Digital</span>
+                  </div>
+                  {renderAddonPriceBadge(tierAddonConfig.prices.gift)}
+                </label>
 
-              {additionalFeatures.gift && (
-                <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #F3F4F6', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                {additionalFeatures.gift && (
+                  <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #F3F4F6', display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
+                          Bank / E-Wallet
+                        </label>
+                        <select
+                          name="bankName"
+                          value={formData.bankName}
+                          onChange={handleInputChange}
+                          style={{
+                            width: '100%',
+                            padding: '0.55rem 0.75rem',
+                            border: '1px solid #D1D5DB',
+                            borderRadius: '6px',
+                            fontSize: '0.85rem',
+                            background: '#FAFAFA',
+                          }}
+                        >
+                          <option value="BCA">BCA</option>
+                          <option value="Mandiri">Mandiri</option>
+                          <option value="BRI">BRI</option>
+                          <option value="BNI">BNI</option>
+                          <option value="BSI">BSI</option>
+                          <option value="GoPay">GoPay</option>
+                          <option value="OVO">OVO</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
+                          Nomor Rekening
+                        </label>
+                        <input
+                          type="text"
+                          name="accountNumber"
+                          placeholder="Ketik di sini..."
+                          value={formData.accountNumber}
+                          onChange={handleInputChange}
+                          style={{
+                            width: '100%',
+                            padding: '0.55rem 0.75rem',
+                            border: '1px solid #D1D5DB',
+                            borderRadius: '6px',
+                            fontSize: '0.85rem',
+                            background: '#FAFAFA',
+                          }}
+                        />
+                      </div>
+                    </div>
+
                     <div>
                       <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
-                        Bank / E-Wallet
+                        Atas Nama Rekening
+                      </label>
+                      <input
+                        type="text"
+                        name="accountHolder"
+                        placeholder="Ketik di sini..."
+                        value={formData.accountHolder}
+                        onChange={handleInputChange}
+                        style={{
+                          width: '100%',
+                          padding: '0.55rem 0.75rem',
+                          border: '1px solid #D1D5DB',
+                          borderRadius: '6px',
+                          fontSize: '0.85rem',
+                          background: '#FAFAFA',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Live Streaming */}
+            {isLiveStreamingEnabled && (
+              <div
+                style={{
+                  background: '#FFFFFF',
+                  border: '1px solid',
+                  borderColor: additionalFeatures.liveStreaming ? '#111827' : '#E5E7EB',
+                  borderRadius: '12px',
+                  padding: '1rem',
+                }}
+              >
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.65rem',
+                    fontSize: '0.9rem',
+                    fontWeight: 600,
+                    color: '#111827',
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                    <input
+                      type="checkbox"
+                      checked={additionalFeatures.liveStreaming}
+                      onChange={() => toggleFeature('liveStreaming')}
+                      style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#111827' }}
+                    />
+                    <span>Live Streaming</span>
+                  </div>
+                  {renderAddonPriceBadge(tierAddonConfig.prices.liveStreaming)}
+                </label>
+
+                {additionalFeatures.liveStreaming && (
+                  <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #F3F4F6', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
+                        Platform
                       </label>
                       <select
-                        name="bankName"
-                        value={formData.bankName}
+                        name="liveStreamingPlatform"
+                        value={formData.liveStreamingPlatform}
                         onChange={handleInputChange}
                         style={{
                           width: '100%',
@@ -2493,25 +3083,21 @@ function OrderWizardContent({ salesMode = false }) {
                           background: '#FAFAFA',
                         }}
                       >
-                        <option value="BCA">BCA</option>
-                        <option value="Mandiri">Mandiri</option>
-                        <option value="BRI">BRI</option>
-                        <option value="BNI">BNI</option>
-                        <option value="BSI">BSI</option>
-                        <option value="GoPay">GoPay</option>
-                        <option value="OVO">OVO</option>
+                        <option value="YouTube Live">YouTube Live</option>
+                        <option value="Zoom">Zoom</option>
+                        <option value="Instagram Live">Instagram Live</option>
                       </select>
                     </div>
 
                     <div>
                       <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
-                        Nomor Rekening
+                        Tautan Streaming
                       </label>
                       <input
-                        type="text"
-                        name="accountNumber"
+                        type="url"
+                        name="liveStreamingUrl"
                         placeholder="Ketik di sini..."
-                        value={formData.accountNumber}
+                        value={formData.liveStreamingUrl}
                         onChange={handleInputChange}
                         style={{
                           width: '100%',
@@ -2524,429 +3110,11 @@ function OrderWizardContent({ salesMode = false }) {
                       />
                     </div>
                   </div>
-
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
-                      Atas Nama Rekening
-                    </label>
-                    <input
-                      type="text"
-                      name="accountHolder"
-                      placeholder="Ketik di sini..."
-                      value={formData.accountHolder}
-                      onChange={handleInputChange}
-                      style={{
-                        width: '100%',
-                        padding: '0.55rem 0.75rem',
-                        border: '1px solid #D1D5DB',
-                        borderRadius: '6px',
-                        fontSize: '0.85rem',
-                        background: '#FAFAFA',
-                      }}
-                    />
-                  </div>
-
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
-                      Alamat Kirim Kado Fisik (Opsional)
-                    </label>
-                    <input
-                      type="text"
-                      name="giftPhysicalAddress"
-                      placeholder="Ketik di sini..."
-                      value={formData.giftPhysicalAddress}
-                      onChange={handleInputChange}
-                      style={{
-                        width: '100%',
-                        padding: '0.55rem 0.75rem',
-                        border: '1px solid #D1D5DB',
-                        borderRadius: '6px',
-                        fontSize: '0.85rem',
-                        background: '#FAFAFA',
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-            )}
-
-            {/* 5. Menu Selection */}
-            {isMenuSelectionEnabled && (
-            <div
-              style={{
-                background: '#FFFFFF',
-                border: '1px solid',
-                borderColor: additionalFeatures.menuSelection ? '#111827' : '#E5E7EB',
-                borderRadius: '12px',
-                padding: '1rem',
-              }}
-            >
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '0.65rem',
-                  fontSize: '0.9rem',
-                  fontWeight: 600,
-                  color: '#111827',
-                  cursor: 'pointer',
-                  userSelect: 'none',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                  <input
-                    type="checkbox"
-                    checked={additionalFeatures.menuSelection}
-                    onChange={() => toggleFeature('menuSelection')}
-                    style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#111827' }}
-                  />
-                  <span>Menu Selection</span>
-                </div>
-                {showBill && (
-                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
-                    +Rp 10.000
-                  </span>
                 )}
-              </label>
-
-              {additionalFeatures.menuSelection && (
-                <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #F3F4F6' }}>
-                  <div style={{ marginBottom: '0.75rem' }}>
-                    <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 600, color: '#4B5563', marginBottom: '0.5rem' }}>
-                      Kategori Pilihan Menu (Centang untuk aktifkan):
-                    </label>
-
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.75rem' }}>
-                      {/* Kolom 1: Makanan */}
-                      <div
-                        style={{
-                          border: '1px solid',
-                          borderColor: formData.menuMakananEnabled ? '#111827' : '#E5E7EB',
-                          borderRadius: '8px',
-                          padding: '0.75rem',
-                          background: formData.menuMakananEnabled ? '#FFFFFF' : '#F9FAFB',
-                          transition: 'all 0.2s ease',
-                        }}
-                      >
-                        <label
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.45rem',
-                            fontWeight: 600,
-                            fontSize: '0.825rem',
-                            color: formData.menuMakananEnabled ? '#111827' : '#9CA3AF',
-                            cursor: 'pointer',
-                            marginBottom: '0.45rem',
-                            userSelect: 'none',
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={formData.menuMakananEnabled}
-                            onChange={(e) =>
-                              setFormData((prev) => ({ ...prev, menuMakananEnabled: e.target.checked }))
-                            }
-                            style={{ accentColor: '#111827', width: '15px', height: '15px', cursor: 'pointer' }}
-                          />
-                          <span>Makanan</span>
-                        </label>
-                        <input
-                          type="text"
-                          name="menuMakananOptions"
-                          placeholder="Ketik di sini..."
-                          value={formData.menuMakananOptions}
-                          disabled={!formData.menuMakananEnabled}
-                          onChange={handleInputChange}
-                          style={{
-                            width: '100%',
-                            padding: '0.5rem 0.65rem',
-                            border: '1px solid #D1D5DB',
-                            borderRadius: '6px',
-                            fontSize: '0.8rem',
-                            background: formData.menuMakananEnabled ? '#FAFAFA' : '#F3F4F6',
-                            color: formData.menuMakananEnabled ? '#111827' : '#9CA3AF',
-                            cursor: formData.menuMakananEnabled ? 'text' : 'not-allowed',
-                          }}
-                        />
-                      </div>
-
-                      {/* Kolom 2: Minuman */}
-                      <div
-                        style={{
-                          border: '1px solid',
-                          borderColor: formData.menuMinumanEnabled ? '#111827' : '#E5E7EB',
-                          borderRadius: '8px',
-                          padding: '0.75rem',
-                          background: formData.menuMinumanEnabled ? '#FFFFFF' : '#F9FAFB',
-                          transition: 'all 0.2s ease',
-                        }}
-                      >
-                        <label
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.45rem',
-                            fontWeight: 600,
-                            fontSize: '0.825rem',
-                            color: formData.menuMinumanEnabled ? '#111827' : '#9CA3AF',
-                            cursor: 'pointer',
-                            marginBottom: '0.45rem',
-                            userSelect: 'none',
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={formData.menuMinumanEnabled}
-                            onChange={(e) =>
-                              setFormData((prev) => ({ ...prev, menuMinumanEnabled: e.target.checked }))
-                            }
-                            style={{ accentColor: '#111827', width: '15px', height: '15px', cursor: 'pointer' }}
-                          />
-                          <span>Minuman</span>
-                        </label>
-                        <input
-                          type="text"
-                          name="menuMinumanOptions"
-                          placeholder="Ketik di sini..."
-                          value={formData.menuMinumanOptions}
-                          disabled={!formData.menuMinumanEnabled}
-                          onChange={handleInputChange}
-                          style={{
-                            width: '100%',
-                            padding: '0.5rem 0.65rem',
-                            border: '1px solid #D1D5DB',
-                            borderRadius: '6px',
-                            fontSize: '0.8rem',
-                            background: formData.menuMinumanEnabled ? '#FAFAFA' : '#F3F4F6',
-                            color: formData.menuMinumanEnabled ? '#111827' : '#9CA3AF',
-                            cursor: formData.menuMinumanEnabled ? 'text' : 'not-allowed',
-                          }}
-                        />
-                      </div>
-
-                      {/* Kolom 3: Beverage */}
-                      <div
-                        style={{
-                          border: '1px solid',
-                          borderColor: formData.menuBeverageEnabled ? '#111827' : '#E5E7EB',
-                          borderRadius: '8px',
-                          padding: '0.75rem',
-                          background: formData.menuBeverageEnabled ? '#FFFFFF' : '#F9FAFB',
-                          transition: 'all 0.2s ease',
-                        }}
-                      >
-                        <label
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '0.45rem',
-                            fontWeight: 600,
-                            fontSize: '0.825rem',
-                            color: formData.menuBeverageEnabled ? '#111827' : '#9CA3AF',
-                            cursor: 'pointer',
-                            marginBottom: '0.45rem',
-                            userSelect: 'none',
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={formData.menuBeverageEnabled}
-                            onChange={(e) =>
-                              setFormData((prev) => ({ ...prev, menuBeverageEnabled: e.target.checked }))
-                            }
-                            style={{ accentColor: '#111827', width: '15px', height: '15px', cursor: 'pointer' }}
-                          />
-                          <span>Beverage</span>
-                        </label>
-                        <input
-                          type="text"
-                          name="menuBeverageOptions"
-                          placeholder="Ketik di sini..."
-                          value={formData.menuBeverageOptions}
-                          disabled={!formData.menuBeverageEnabled}
-                          onChange={handleInputChange}
-                          style={{
-                            width: '100%',
-                            padding: '0.5rem 0.65rem',
-                            border: '1px solid #D1D5DB',
-                            borderRadius: '6px',
-                            fontSize: '0.8rem',
-                            background: formData.menuBeverageEnabled ? '#FAFAFA' : '#F3F4F6',
-                            color: formData.menuBeverageEnabled ? '#111827' : '#9CA3AF',
-                            cursor: formData.menuBeverageEnabled ? 'text' : 'not-allowed',
-                          }}
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: '1rem', marginTop: '0.75rem' }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', color: '#374151', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={formData.rsvpAskDietary}
-                        onChange={(e) => setFormData((prev) => ({ ...prev, rsvpAskDietary: e.target.checked }))}
-                        style={{ accentColor: '#111827' }}
-                      />
-                      <span>Kolom Alergi</span>
-                    </label>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', color: '#374151', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={formData.rsvpAskGuestCount}
-                        onChange={(e) => setFormData((prev) => ({ ...prev, rsvpAskGuestCount: e.target.checked }))}
-                        style={{ accentColor: '#111827' }}
-                      />
-                      <span>Kolom Jumlah Pax (+1)</span>
-                    </label>
-                  </div>
-                </div>
-              )}
-            </div>
+              </div>
             )}
 
-            {/* 6. Live Streaming */}
-            {isLiveStreamingEnabled && (
-            <div
-              style={{
-                background: '#FFFFFF',
-                border: '1px solid',
-                borderColor: additionalFeatures.liveStreaming ? '#111827' : '#E5E7EB',
-                borderRadius: '12px',
-                padding: '1rem',
-              }}
-            >
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '0.65rem',
-                  fontSize: '0.9rem',
-                  fontWeight: 600,
-                  color: '#111827',
-                  cursor: 'pointer',
-                  userSelect: 'none',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                  <input
-                    type="checkbox"
-                    checked={additionalFeatures.liveStreaming}
-                    onChange={() => toggleFeature('liveStreaming')}
-                    style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#111827' }}
-                  />
-                  <span>Live Streaming</span>
-                </div>
-                {showBill && (
-                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
-                    +Rp 10.000
-                  </span>
-                )}
-              </label>
-
-              {additionalFeatures.liveStreaming && (
-                <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #F3F4F6', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
-                      Platform
-                    </label>
-                    <select
-                      name="liveStreamingPlatform"
-                      value={formData.liveStreamingPlatform}
-                      onChange={handleInputChange}
-                      style={{
-                        width: '100%',
-                        padding: '0.55rem 0.75rem',
-                        border: '1px solid #D1D5DB',
-                        borderRadius: '6px',
-                        fontSize: '0.85rem',
-                        background: '#FAFAFA',
-                      }}
-                    >
-                      <option value="YouTube Live">YouTube Live</option>
-                      <option value="Zoom">Zoom</option>
-                      <option value="Instagram Live">Instagram Live</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label style={{ display: 'block', fontSize: '0.75rem', color: '#6B7280', marginBottom: '0.2rem' }}>
-                      Tautan Streaming
-                    </label>
-                    <input
-                      type="url"
-                      name="liveStreamingUrl"
-                      placeholder="Ketik di sini..."
-                      value={formData.liveStreamingUrl}
-                      onChange={handleInputChange}
-                      style={{
-                        width: '100%',
-                        padding: '0.55rem 0.75rem',
-                        border: '1px solid #D1D5DB',
-                        borderRadius: '6px',
-                        fontSize: '0.85rem',
-                        background: '#FAFAFA',
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-            )}
-
-            {/* 7. QR Code Check-in */}
-            {isQrCheckinEnabled && (
-            <div
-              style={{
-                background: '#FFFFFF',
-                border: '1px solid',
-                borderColor: additionalFeatures.qrCheckin ? '#111827' : '#E5E7EB',
-                borderRadius: '12px',
-                padding: '1rem',
-              }}
-            >
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '0.65rem',
-                  fontSize: '0.9rem',
-                  fontWeight: 600,
-                  color: '#111827',
-                  cursor: 'pointer',
-                  userSelect: 'none',
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-                  <input
-                    type="checkbox"
-                    checked={additionalFeatures.qrCheckin}
-                    onChange={() => toggleFeature('qrCheckin')}
-                    style={{ width: '16px', height: '16px', cursor: 'pointer', accentColor: '#111827' }}
-                  />
-                  <span>QR Code Check-in</span>
-                </div>
-                {showBill && (
-                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
-                    +Rp 100.000
-                  </span>
-                )}
-              </label>
-
-              {additionalFeatures.qrCheckin && (
-                <div style={{ marginTop: '0.85rem', paddingTop: '0.85rem', borderTop: '1px solid #F3F4F6', fontSize: '0.8rem', color: '#4B5563' }}>
-                  QR pass digital otomatis aktif untuk setiap tamu yang mengonfirmasi kehadiran.
-                </div>
-              )}
-            </div>
-            )}
-
-            {/* 8. Custom Domain */}
+            {/* 9. Custom Domain */}
             {isCustomDomainEnabled && (
               <div
                 style={{
@@ -2979,11 +3147,7 @@ function OrderWizardContent({ salesMode = false }) {
                     />
                     <span>Custom Domain .com</span>
                   </div>
-                  {showBill && (
-                    <span style={{ fontSize: '0.75rem', fontWeight: 600, color: '#111827', background: '#F3F4F6', padding: '0.2rem 0.55rem', borderRadius: '4px' }}>
-                      +Rp 300.000
-                    </span>
-                  )}
+                  {renderAddonPriceBadge(tierAddonConfig.prices.customDomain)}
                 </label>
 
                 {additionalFeatures.customDomain && (
@@ -3117,9 +3281,11 @@ function OrderWizardContent({ salesMode = false }) {
                 <span>{formData.eventDate || '-'} ({formData.eventTime || '-'}) • {formData.eventVenue || '-'}</span>
               </div>
               <div>
-                <span style={{ color: '#6B7280' }}>RSVP: </span>
+                <span style={{ color: '#6B7280' }}>RSVP (Guestbook): </span>
                 <span>
-                  Otomatis Aktif {formData.rsvpAllowPlusOne ? `(Maks. +${formData.rsvpMaxPlusOne} Pendamping)` : '(Tanpa Pendamping)'}
+                  {additionalFeatures.rsvp
+                    ? `Aktif ${formData.rsvpAllowPlusOne ? `(Maks. +${formData.rsvpMaxPlusOne} Pendamping)` : '(Tanpa Pendamping)'}`
+                    : 'Tidak Aktif'}
                 </span>
               </div>
               <div>
@@ -3143,14 +3309,21 @@ function OrderWizardContent({ salesMode = false }) {
                 </div>
 
                 {/* Harga Paket */}
-                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.35rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '0.5rem', marginBottom: '0.35rem' }}>
                   <span style={{ color: '#4B5563' }}>
                     {isManualLink
                       ? `Paket ${selectedTheme?.category || 'Custom'} (${selectedTheme?.name} • ${getChannelMeta(manualOrder?.channel).label})`
                       : `Paket ${selectedTheme?.category || 'Basic'} (Tema: ${selectedTheme?.name || activePlan.name})`}
                   </span>
-                  <span style={{ fontWeight: 600, color: '#111827' }}>
-                    Rp {pricing.basePrice.toLocaleString('id-ID')}
+                  <span style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.45rem', whiteSpace: 'nowrap' }}>
+                    {!isManualLink && selectedTheme?.hasDiscount && selectedTheme?.originalPrice > pricing.basePrice && (
+                      <span style={{ fontSize: '0.78rem', color: '#9CA3AF', textDecoration: 'line-through' }}>
+                        Rp {selectedTheme.originalPrice.toLocaleString('id-ID')}
+                      </span>
+                    )}
+                    <span style={{ fontWeight: 600, color: '#111827' }}>
+                      Rp {pricing.basePrice.toLocaleString('id-ID')}
+                    </span>
                   </span>
                 </div>
 
@@ -3161,7 +3334,7 @@ function OrderWizardContent({ salesMode = false }) {
                     <span>-Rp {pricing.discountAmount.toLocaleString('id-ID')}</span>
                   </div>
                 )}
-                
+
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem', fontWeight: 600, paddingBottom: '0.5rem', borderBottom: '1px dashed #E5E7EB', marginBottom: '0.5rem', marginTop: '0.2rem' }}>
                   <span>Subtotal Paket</span>
                   <span>Rp {pricing.discountedBase.toLocaleString('id-ID')}</span>
@@ -3221,61 +3394,67 @@ function OrderWizardContent({ salesMode = false }) {
               Kode Promo
             </h3>
 
-            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-              <input
-                type="text"
-                placeholder="Ketik di sini..."
-                value={promoCodeInput}
-                onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
-                disabled={!!appliedPromo}
-                style={{
-                  flex: 1,
-                  padding: '0.65rem 0.85rem',
-                  border: '1px solid #D1D5DB',
-                  borderRadius: '8px',
-                  fontSize: '0.85rem',
-                  outline: 'none',
-                  textTransform: 'uppercase',
-                  background: appliedPromo ? '#F3F4F6' : '#FFFFFF',
-                }}
-              />
-              {appliedPromo ? (
-                <button
-                  type="button"
-                  onClick={handleRemovePromo}
+            {isPromoBlockedByDiscount ? (
+              <p style={{ margin: 0, fontSize: '0.8rem', color: '#6B7280' }}>
+                Tema ini sudah menggunakan harga diskon spesial dan tidak dapat digabung dengan kode promo tambahan.
+              </p>
+            ) : (
+              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                <input
+                  type="text"
+                  placeholder="Ketik di sini..."
+                  value={promoCodeInput}
+                  onChange={(e) => setPromoCodeInput(e.target.value.toUpperCase())}
+                  disabled={!!appliedPromo}
                   style={{
-                    padding: '0.65rem 1rem',
-                    background: '#FEE2E2',
-                    color: '#EF4444',
-                    border: 'none',
+                    flex: 1,
+                    padding: '0.65rem 0.85rem',
+                    border: '1px solid #D1D5DB',
                     borderRadius: '8px',
-                    fontWeight: 600,
                     fontSize: '0.85rem',
-                    cursor: 'pointer',
+                    outline: 'none',
+                    textTransform: 'uppercase',
+                    background: appliedPromo ? '#F3F4F6' : '#FFFFFF',
                   }}
-                >
-                  Hapus
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleApplyPromo}
-                  disabled={!promoCodeInput}
-                  style={{
-                    padding: '0.65rem 1rem',
-                    background: promoCodeInput ? '#111827' : '#E5E7EB',
-                    color: promoCodeInput ? '#FFFFFF' : '#9CA3AF',
-                    border: 'none',
-                    borderRadius: '8px',
-                    fontWeight: 600,
-                    fontSize: '0.85rem',
-                    cursor: promoCodeInput ? 'pointer' : 'not-allowed',
-                  }}
-                >
-                  Gunakan
-                </button>
-              )}
-            </div>
+                />
+                {appliedPromo ? (
+                  <button
+                    type="button"
+                    onClick={handleRemovePromo}
+                    style={{
+                      padding: '0.65rem 1rem',
+                      background: '#FEE2E2',
+                      color: '#EF4444',
+                      border: 'none',
+                      borderRadius: '8px',
+                      fontWeight: 600,
+                      fontSize: '0.85rem',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Hapus
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleApplyPromo}
+                    disabled={!promoCodeInput}
+                    style={{
+                      padding: '0.65rem 1rem',
+                      background: promoCodeInput ? '#111827' : '#E5E7EB',
+                      color: promoCodeInput ? '#FFFFFF' : '#9CA3AF',
+                      border: 'none',
+                      borderRadius: '8px',
+                      fontWeight: 600,
+                      fontSize: '0.85rem',
+                      cursor: promoCodeInput ? 'pointer' : 'not-allowed',
+                    }}
+                  >
+                    Gunakan
+                  </button>
+                )}
+              </div>
+            )}
             {promoError && (
               <p style={{ margin: '0.5rem 0 0', fontSize: '0.8rem', color: '#EF4444' }}>
                 {promoError}
@@ -3429,8 +3608,8 @@ function OrderWizardContent({ salesMode = false }) {
                 {isProcessingPayment
                   ? 'Memproses...'
                   : showBill
-                  ? 'Konfirmasi'
-                  : 'Kirim Data Undangan'}
+                    ? 'Konfirmasi'
+                    : 'Kirim Data Undangan'}
               </span>
             </button>
           )}
@@ -3578,9 +3757,9 @@ function OrderWizardContent({ salesMode = false }) {
               <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 700 }}>Ganti Tema</h3>
               <button onClick={() => setShowThemeSearchModal(false)} style={{ background: 'none', border: 'none', cursor: 'pointer' }}><X size={20} /></button>
             </div>
-            <input 
-              type="text" 
-              placeholder="Cari nama tema..." 
+            <input
+              type="text"
+              placeholder="Cari nama tema..."
               value={themeSearchQuery}
               onChange={(e) => setThemeSearchQuery(e.target.value)}
               style={{ width: '100%', padding: '0.65rem', border: '1px solid #D1D5DB', borderRadius: '8px', marginBottom: '1rem', fontSize: '0.9rem' }}

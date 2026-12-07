@@ -27,7 +27,7 @@ const DEPARTMENTS = [
   { id: 'revenue', label: 'Analitik Kas', href: '/admin/revenue', icon: TrendingUp, group: 'Sentral' },
   { id: 'orders', label: 'Pesanan', href: '/admin/orders', icon: ShoppingCart, group: 'Operasional' },
   { id: 'catalog', label: 'Katalog', href: '/admin/catalog', icon: ImageIcon, group: 'Operasional' },
-  { id: 'pricing', label: 'Promo', href: '/admin/pricing', icon: Tag, group: 'Operasional' },
+  { id: 'pricing', label: 'Harga & Promo', href: '/admin/pricing', icon: Tag, group: 'Operasional' },
   { id: 'reviews', label: 'Ulasan', href: '/admin/reviews', icon: MessageSquare, group: 'Operasional' },
   { id: 'customers', label: 'Pengguna', href: '/admin/customers', icon: Users, group: 'Operasional' },
   { id: 'sales', label: 'Agen Sales', href: '/admin/sales', icon: Award, group: 'Operasional' },

@@ -1,6 +1,6 @@
 import Image from 'next/image';
 import Link from 'next/link';
-import { collection, query, where, orderBy, getDocs, limit } from 'firebase/firestore';
+import { collection, doc, query, where, orderBy, getDocs, getDoc, limit } from 'firebase/firestore';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -16,6 +16,11 @@ import {
 } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { DEFAULT_ADDITIONAL_FEATURES, DEFAULT_ESSENTIAL_FEATURES } from '../data/katalogData';
+import {
+  DEFAULT_TIER_PRICING,
+  normalizeTierPricing,
+  resolveProductPricing,
+} from '../lib/pricingEngine';
 import PromoBanner from '../components/PromoBanner';
 
 export const metadata = {
@@ -53,8 +58,24 @@ async function loadHomeData() {
   try {
     const productsRef = collection(db, 'products');
     const qProducts = query(productsRef, where('status', '==', 'Aktif'), orderBy('createdAt', 'desc'));
-    const prodSnap = await getDocs(qProducts);
-    const items = prodSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    const [prodSnap, tierSnap] = await Promise.all([
+      getDocs(qProducts),
+      getDoc(doc(db, 'settings', 'tier_pricing')).catch(() => null),
+    ]);
+    const tierPricing = normalizeTierPricing(
+      tierSnap && tierSnap.exists() ? tierSnap.data() : DEFAULT_TIER_PRICING
+    );
+    const items = prodSnap.docs.map((d) => {
+      const raw = { id: d.id, ...d.data() };
+      const resolved = resolveProductPricing(raw, tierPricing);
+      return {
+        ...raw,
+        price: resolved.price,
+        originalPrice: resolved.originalPrice,
+        hasDiscount: resolved.hasDiscount,
+        discountPercent: resolved.discountPercent,
+      };
+    });
 
     const reviewsRef = collection(db, 'reviews');
     const qReviews = query(reviewsRef, where('status', '==', 'Approved'), orderBy('createdAt', 'desc'), limit(3));
@@ -168,6 +189,9 @@ export default async function Home() {
               <Link key={item.id} href={`/katalog/${toSlug(item.name)}`} className="home-card-link">
                 <article className="katalog-card">
                   <div className="katalog-card-image-wrap">
+                    {item.hasDiscount && (
+                      <span className="katalog-discount-ribbon">-{item.discountPercent}%</span>
+                    )}
                     <Image
                       src={item.previewImage || 'https://via.placeholder.com/400x600'}
                       alt={item.name}
@@ -185,6 +209,11 @@ export default async function Home() {
                     <h3 className="katalog-card-title">{item.name}</h3>
                     <div className="katalog-card-price-row">
                       <span className="katalog-card-price">{formatCurrency(item.price)}</span>
+                      {item.hasDiscount && (
+                        <span className="katalog-card-original-price">
+                          {formatCurrency(item.originalPrice)}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </article>
