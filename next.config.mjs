@@ -1,3 +1,7 @@
+import { initOpenNextCloudflareForDev } from '@opennextjs/cloudflare';
+
+initOpenNextCloudflareForDev();
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
@@ -16,6 +20,17 @@ const nextConfig = {
         hostname: 'res.cloudinary.com',
       },
     ],
+  },
+  turbopack: {},
+  webpack(config, { isServer }) {
+    if (isServer) {
+      config.resolve.alias = {
+        ...config.resolve.alias,
+        'firebase/firestore$': 'firebase/firestore/lite',
+        '@firebase/firestore$': '@firebase/firestore/lite',
+      };
+    }
+    return config;
   },
   async redirects() {
     return [

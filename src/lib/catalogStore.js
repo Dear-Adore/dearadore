@@ -182,7 +182,7 @@ export async function getProductBySlug(slug) {
  * Invalidates the `catalog` cache tag and revalidates catalog routes so subsequent reads refresh from Firestore.
  */
 export async function bustCatalogCache() {
-  revalidateTag(CATALOG_CACHE_TAG);
+  revalidateTag(CATALOG_CACHE_TAG, 'max');
   revalidatePath('/');
   revalidatePath('/katalog');
   revalidatePath('/katalog/[slug]', 'page');
@@ -223,7 +223,7 @@ export async function getApprovedReviews() {
 }
 
 export async function bustReviewsCache() {
-  revalidateTag(REVIEWS_CACHE_TAG);
+  revalidateTag(REVIEWS_CACHE_TAG, 'max');
   revalidatePath('/');
   return true;
 }
