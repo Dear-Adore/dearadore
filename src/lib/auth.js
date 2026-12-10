@@ -1,13 +1,18 @@
 import 'server-only';
 import { doc, getDoc, setDoc } from './firestoreAdmin';
 import { cookies } from 'next/headers';
+import { verifyFirebaseIdToken, clearJwksCache } from './firebaseTokenVerifier';
 
-// User yang sedang login
+export { verifyFirebaseIdToken, clearJwksCache };
+
+// User yang sedang login (verifikasi Firebase ID token dari cookie fb_token)
 export async function getSessionUser() {
   const cookieStore = await cookies();
-  const uid = cookieStore.get('firebase_uid')?.value;
-  if (!uid) return null;
-  return { id: uid };
+  const token = cookieStore.get('fb_token')?.value;
+
+  if (!token) return null;
+
+  return verifyFirebaseIdToken(token);
 }
 
 // Pastikan baris users ada (fallback).

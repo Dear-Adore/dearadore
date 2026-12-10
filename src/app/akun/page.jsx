@@ -41,6 +41,7 @@ import { auth } from '../../lib/firebase';
 import { onAuthStateChanged, updateProfile, updatePassword, signOut } from 'firebase/auth';
 import LoginView from '../../components/LoginView';
 import { ORDER_STATUS, normalizeOrderStatus } from '../../lib/orderSchema';
+import { clearSessionCookies, ensureFreshSession, syncSessionFromUser } from '../../lib/clientSession';
 
 const statusTabs = [
   { id: 'selesai', label: 'Pesanan' },
@@ -88,6 +89,7 @@ export default function AkunPage() {
         });
 
         if (user) {
+          await syncSessionFromUser(user);
           setUserName(user.displayName || user.email.split('@')[0]);
           setUserEmail(user.email);
           setUserPhone('');
@@ -376,6 +378,7 @@ export default function AkunPage() {
         }
         
         // Update public.users
+        await ensureFreshSession();
 
         await syncUserToDatabase({
           id: user.id,
@@ -1009,7 +1012,7 @@ export default function AkunPage() {
                   onClick={async () => {
                     if(confirm('Apakah Anda yakin ingin keluar?')) {
                       await signOut(auth);
-                      document.cookie = 'firebase_uid=; path=/; max-age=0';
+                      clearSessionCookies();
                       window.location.href = '/akun';
                     }
                   }}

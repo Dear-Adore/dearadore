@@ -14,6 +14,7 @@ import {
   updateProfile
 } from 'firebase/auth';
 import { syncUserToDatabase } from '../app/actions/userActions';
+import { syncSessionFromUser } from '../lib/clientSession';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -74,8 +75,8 @@ export default function LoginPage() {
         const userCredential = await createUserWithEmailAndPassword(auth, formData.email, formData.password);
         await updateProfile(userCredential.user, { displayName: formData.name });
         
-        // Simpan UID ke cookie agar terbaca di Server Actions
-        document.cookie = `firebase_uid=${userCredential.user.uid}; path=/; max-age=86400`;
+        // Simpan Firebase ID token ke cookie agar terverifikasi di Server Actions
+        await syncSessionFromUser(userCredential.user);
         
         await syncUserToDatabase({
           id: userCredential.user.uid,
@@ -88,8 +89,8 @@ export default function LoginPage() {
       } else if (view === 'login') {
         const userCredential = await signInWithEmailAndPassword(auth, formData.email, formData.password);
         
-        // Simpan UID ke cookie agar terbaca di Server Actions
-        document.cookie = `firebase_uid=${userCredential.user.uid}; path=/; max-age=86400`;
+        // Simpan Firebase ID token ke cookie agar terverifikasi di Server Actions
+        await syncSessionFromUser(userCredential.user);
         
         await syncUserToDatabase({
           id: userCredential.user.uid,
@@ -121,7 +122,7 @@ export default function LoginPage() {
       const provider = new GoogleAuthProvider();
       const userCredential = await signInWithPopup(auth, provider);
       
-      document.cookie = `firebase_uid=${userCredential.user.uid}; path=/; max-age=86400`;
+      await syncSessionFromUser(userCredential.user);
       
       await syncUserToDatabase({
         id: userCredential.user.uid,

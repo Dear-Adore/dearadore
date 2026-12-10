@@ -6,6 +6,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { ArrowLeft, Eye, Clock, Check, Heart, Share2, ShoppingCart } from 'lucide-react';
 import { getTierAddonConfig } from '../../../lib/pricingEngine';
+import { ensureFreshSession } from '../../../lib/clientSession';
 
 const getFeatureAddonMeta = (featureName, tierAddon) => {
   const lower = String(featureName || '').toLowerCase();
@@ -110,6 +111,10 @@ export default function ProductDetailClient({ product, features, slug }) {
         setIsLiked(true);
       }
       localStorage.setItem('dearadore_wishlist', JSON.stringify(wl));
+
+      if (user) {
+        await ensureFreshSession();
+      }
 
       await toggleFavorite(product.id);
     } catch (e) {
