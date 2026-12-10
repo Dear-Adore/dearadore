@@ -1,7 +1,19 @@
 import { NextResponse } from 'next/server';
 
 export async function middleware(request) {
-  // Pass-through middleware since we use client cookies for Firebase Auth
+  const { pathname, search } = request.nextUrl;
+
+  if (pathname.startsWith('/admin') || pathname.startsWith('/sales')) {
+    const token = request.cookies.get('fb_token')?.value;
+
+    if (!token) {
+      const loginUrl = new URL('/akun', request.url);
+      loginUrl.searchParams.set('next', `${pathname}${search}`);
+
+      return NextResponse.redirect(loginUrl);
+    }
+  }
+
   return NextResponse.next();
 }
 

@@ -5,6 +5,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { LayoutDashboard, Ticket, PlusCircle, LogOut, ShieldCheck, Wallet } from 'lucide-react';
 import { auth } from '../lib/firebase';
 import { signOut } from 'firebase/auth';
+import { clearSessionCookies } from '../lib/clientSession';
 
 const NAV = [
   { label: 'Dashboard', icon: LayoutDashboard, href: '/sales' },
@@ -20,7 +21,7 @@ export default function SalesSidebar({ user }) {
 
   const handleLogout = async () => {
     await signOut(auth);
-    document.cookie = 'firebase_uid=; path=/; max-age=0';
+    clearSessionCookies();
     router.push('/akun');
     router.refresh();
   };

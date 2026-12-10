@@ -5,6 +5,7 @@ import { requestWithdrawal } from '../../actions/withdrawActions';
 import { useState, useEffect } from 'react';
 import { Wallet } from 'lucide-react';
 import { getMyStats, getWithdrawals } from '../../actions/withdrawActions';
+import { ensureFreshSession } from '../../../lib/clientSession';
 
 export default function SalesWithdrawPage() {
   const [agentStats, setAgentStats] = useState(null);
@@ -17,6 +18,7 @@ export default function SalesWithdrawPage() {
   useEffect(() => {
     async function loadStats() {
       try {
+        await ensureFreshSession();
         const [myStatsRes, wdRes] = await Promise.all([
           getMyStats(),
           getWithdrawals()
@@ -98,6 +100,7 @@ export default function SalesWithdrawPage() {
                   if (!amt || amt < 25000 || amt > agentStats.available) return alert('Nominal tidak valid (Minimal Rp 25.000)!');
                   if (!accountNumber) return alert('No rekening/telepon wajib diisi!');
 
+                  await ensureFreshSession();
                   const res = await requestWithdrawal(amt, paymentMethod, accountNumber);
                   if (res.success) {
                     alert('Penarikan berhasil diajukan!');

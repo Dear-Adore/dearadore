@@ -3,6 +3,7 @@ import { Poppins } from 'next/font/google';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
 import PageTransition from '../components/ViewTransitions';
+import AuthSessionSync from '../components/AuthSessionSync';
 
 const poppins = Poppins({
   subsets: ['latin'],
@@ -32,6 +33,7 @@ export default function RootLayout({ children }) {
   return (
     <html lang="id" className={`${poppins.variable}`}>
       <body>
+        <AuthSessionSync />
         <div className="app-root" style={{ fontFamily: 'var(--font-poppins), sans-serif' }}>
           <main>
             <PageTransition>{children}</PageTransition>

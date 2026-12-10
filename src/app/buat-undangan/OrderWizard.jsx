@@ -32,6 +32,7 @@ import {
 import { getChannelMeta } from '../../lib/orderSchema';
 import { auth } from '../../lib/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
+import { ensureFreshSession } from '../../lib/clientSession';
 
 import { DEFAULT_ESSENTIAL_FEATURES } from '../../data/katalogData';
 
@@ -418,6 +419,10 @@ function OrderWizardContent({ salesMode = false }) {
     if (!code) return;
 
     setPromoError('');
+
+    if (!isManualLink) {
+      await ensureFreshSession();
+    }
 
     const res = await validatePromoCode(code);
 
@@ -914,6 +919,7 @@ function OrderWizardContent({ salesMode = false }) {
   const handleExitSave = async () => {
     setIsProcessingPayment(true);
     try {
+      await ensureFreshSession();
       const orderPayload = buildOrderPayload('draft');
       orderPayload.clientPhotos = await uploadClientPhotos(orderPayload.id, false);
 
@@ -947,6 +953,9 @@ function OrderWizardContent({ salesMode = false }) {
         } catch (e) { }
       }
 
+      if ((targetId || selectedTheme?.id) && !isManualLink) {
+        await ensureFreshSession();
+      }
       if (targetId && !isManualLink) {
         await deleteOrder(targetId);
       }
@@ -978,6 +987,9 @@ function OrderWizardContent({ salesMode = false }) {
     setIsProcessingPayment(true);
 
     try {
+      if (!isManualLink) {
+        await ensureFreshSession();
+      }
       const orderPayload = buildOrderPayload('processing');
       orderPayload.clientPhotos = await uploadClientPhotos(orderPayload.id, true);
 
