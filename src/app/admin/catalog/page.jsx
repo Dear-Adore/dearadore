@@ -5,7 +5,6 @@ import { Plus, X, Edit2, Trash2, RefreshCw, Search, ExternalLink } from 'lucide-
 import { addProduct, updateProduct, getProducts, deleteProduct } from '../../actions/adminActions';
 import { colorOptions } from '../../../data/katalogData';
 import { DEFAULT_TIER_PRICING, TIER_KEYS } from '../../../lib/pricingEngine';
-import { AdoreCache } from '../../../lib/adoreCache';
 
 const GLOBAL_FEATURES = [
   'Video',
@@ -162,9 +161,6 @@ export default function CatalogManagerPage() {
     setIsSaving(false);
 
     if (res.success) {
-      AdoreCache.clear('katalog_products_v2');
-      AdoreCache.clear('katalog_products_v3');
-      AdoreCache.clear('katalog_products_v4');
       setIsModalOpen(false);
       fetchProducts();
     } else {
@@ -176,9 +172,6 @@ export default function CatalogManagerPage() {
     if (!confirm(`Hapus produk "${name}"?`)) return;
     const res = await deleteProduct(id);
     if (res.success) {
-      AdoreCache.clear('katalog_products_v2');
-      AdoreCache.clear('katalog_products_v3');
-      AdoreCache.clear('katalog_products_v4');
       fetchProducts();
     } else {
       alert('Gagal menghapus: ' + res.error);

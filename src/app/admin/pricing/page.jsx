@@ -9,7 +9,6 @@ import {
   updateTierPricing,
 } from '../../actions/adminActions';
 import { DEFAULT_TIER_PRICING, TIER_KEYS } from '../../../lib/pricingEngine';
-import { AdoreCache } from '../../../lib/adoreCache';
 
 const emptyPromo = {
   code: '',
@@ -61,9 +60,6 @@ export default function PricingEnginePage() {
 
     if (res.success) {
       setTierConfig(res.data);
-      AdoreCache.clear('katalog_products_v2');
-      AdoreCache.clear('katalog_products_v3');
-      AdoreCache.clear('katalog_products_v4');
       setTierSaved(true);
       setTimeout(() => setTierSaved(false), 2000);
     } else {

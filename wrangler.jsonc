@@ -8,6 +8,12 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+  "kv_namespaces": [
+    {
+      "binding": "CATALOG_CACHE",
+      "id": "ef746329cd6542cca98ed399eb266e91"
+    }
+  ],
   "observability": {
     "enabled": true
   }

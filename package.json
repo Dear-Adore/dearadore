@@ -30,6 +30,7 @@
     "@oxlint/plugins": "^1.87.0",
     "autoprefixer": "^10.6.1",
     "dotenv": "^18.0.5",
+    "esbuild": "^0.28.2",
     "oxlint": "^1.87.0",
     "postcss": "^8.5.28",
     "tailwindcss": "^4.3.3",

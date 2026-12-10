@@ -7,6 +7,7 @@ import {
   normalizeTierPricing,
   resolveProductPricing,
 } from '../../lib/pricingEngine';
+import { bustCatalogCache, bustReviewsCache } from '../../lib/catalogStore';
 
 // -- TIER PRICING & STRIKETHROUGH CONFIG --
 export async function getTierPricing() {
@@ -28,6 +29,7 @@ export async function updateTierPricing(input) {
       { ...normalized, updatedAt: new Date().toISOString() },
       { merge: true }
     );
+    await bustCatalogCache();
     return { success: true, data: normalized };
   } catch (error) {
     return { success: false, error: error.message };
@@ -110,6 +112,7 @@ export async function addProduct(
       colors,
       createdAt: new Date().toISOString(),
     });
+    await bustCatalogCache();
     return { success: true };
   } catch (error) {
     return { success: false, error: error.message };
@@ -120,6 +123,7 @@ export async function updateProductStatus(id, status) {
   try {
     await requireRole(['admin', 'agent']);
     await updateDoc(doc(db, 'products', id), { status });
+    await bustCatalogCache();
     return { success: true };
   } catch (error) {
     return { success: false, error: error.message };
@@ -130,6 +134,7 @@ export async function deleteProduct(id) {
   try {
     await requireRole(['admin', 'agent']);
     await deleteDoc(doc(db, 'products', id));
+    await bustCatalogCache();
     return { success: true };
   } catch (error) {
     return { success: false, error: error.message };
@@ -171,6 +176,7 @@ export async function updateProduct(
       tags,
       colors,
     });
+    await bustCatalogCache();
     return { success: true };
   } catch (error) {
     return { success: false, error: error.message };
@@ -192,6 +198,7 @@ export async function updateAddonPrice(id, price) {
   try {
     await requireRole(['admin', 'finance']);
     await updateDoc(doc(db, 'pricing_addons', id), { price });
+    await bustCatalogCache();
     return { success: true };
   } catch (error) {
     return { success: false, error: error.message };
@@ -205,6 +212,7 @@ export async function createAddon(name, price) {
     await setDoc(doc(db, 'pricing_addons', id), {
       id, name, price, createdAt: new Date().toISOString()
     });
+    await bustCatalogCache();
     return { success: true };
   } catch (error) {
     return { success: false, error: error.message };
@@ -265,6 +273,7 @@ export async function updateReviewStatus(id, status) {
   try {
     await requireRole(['admin', 'agent']);
     await updateDoc(doc(db, 'reviews', id), { status });
+    await bustReviewsCache();
     return { success: true };
   } catch (error) {
     return { success: false, error: error.message };
