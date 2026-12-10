@@ -7,7 +7,12 @@ import {
 } from '../../../data/katalogData';
 import ProductDetailClient from './ProductDetailClient';
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 300;
+export const dynamicParams = true;
+
+export async function generateStaticParams() {
+  return [];
+}
 
 const getCachedProduct = cache((slug) => getProductBySlug(slug));
 

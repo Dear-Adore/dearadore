@@ -7,7 +7,7 @@ export const metadata = {
     'Jelajahi koleksi tema undangan digital Dear Adore untuk pernikahan, ulang tahun, pawiwahan, mepandes, dan berbagai acara spesial.',
 };
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 300;
 
 export default async function KatalogPage() {
   const active = await getActiveProducts();

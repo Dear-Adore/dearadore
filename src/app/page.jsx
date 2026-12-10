@@ -22,7 +22,7 @@ export const metadata = {
     'Pilih tema undangan digital Dear Adore, lengkapi detail acara, dan bagikan undangan dengan RSVP, musik, serta video dari ponsel Anda.',
 };
 
-export const dynamic = 'force-dynamic';
+export const revalidate = 300;
 
 const steps = [
   {

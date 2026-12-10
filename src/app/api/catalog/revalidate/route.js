@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { bustCatalogCache, getCloudflareEnvSafe } from '../../../../lib/catalogStore';
+import { bustCatalogCache } from '../../../../lib/catalogStore';
 
 async function safeCompare(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) {
@@ -20,10 +20,15 @@ async function safeCompare(a, b) {
 }
 
 export async function POST(request) {
-  const cfEnv = await getCloudflareEnvSafe();
-  const expectedKey = cfEnv?.CATALOG_REVALIDATE_KEY || process.env.CATALOG_REVALIDATE_KEY || '';
-  const providedKey = request.headers.get('x-revalidate-key') || '';
+  const expectedKey = process.env.CATALOG_REVALIDATE_KEY || '';
+  if (!expectedKey) {
+    return NextResponse.json(
+      { success: false, error: 'Revalidate key is not configured' },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
 
+  const providedKey = request.headers.get('x-revalidate-key') || '';
   const isAuthorized = await safeCompare(providedKey, expectedKey);
   if (!isAuthorized) {
     return NextResponse.json(

@@ -1,5 +1,5 @@
 import 'server-only';
-import { getCloudflareContext } from '@opennextjs/cloudflare';
+import { unstable_cache, revalidatePath, revalidateTag } from 'next/cache';
 import { firebaseConfig } from './firebaseConfig';
 import {
   DEFAULT_TIER_PRICING,
@@ -7,9 +7,9 @@ import {
   resolveProductPricing,
 } from './pricingEngine';
 
-const CATALOG_CACHE_KEY = 'catalog:v1';
-const REVIEWS_CACHE_KEY = 'reviews:approved:v1';
 const CACHE_TTL_SECONDS = 300;
+const CATALOG_CACHE_TAG = 'catalog';
+const REVIEWS_CACHE_TAG = 'reviews';
 const FIRESTORE_BASE_URL = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default)/documents`;
 const FIRESTORE_API_KEY_PARAM = `key=${encodeURIComponent(firebaseConfig.apiKey)}`;
 
@@ -18,20 +18,6 @@ export function toProductSlug(title) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)+/g, '');
-}
-
-export async function getCloudflareEnvSafe() {
-  try {
-    const context = await getCloudflareContext({ async: true });
-    return context?.env ?? null;
-  } catch {
-    return null;
-  }
-}
-
-async function getCatalogKv() {
-  const env = await getCloudflareEnvSafe();
-  return env?.CATALOG_CACHE ?? null;
 }
 
 function decodeFirestoreValue(value) {
@@ -79,7 +65,6 @@ async function runFirestoreQuery(structuredQuery) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ structuredQuery }),
-    cache: 'no-store',
   });
 
   if (!response.ok) {
@@ -96,8 +81,7 @@ async function runFirestoreQuery(structuredQuery) {
 
 async function fetchTierPricingFromFirestore() {
   const response = await fetch(
-    `${FIRESTORE_BASE_URL}/settings/tier_pricing?${FIRESTORE_API_KEY_PARAM}`,
-    { cache: 'no-store' }
+    `${FIRESTORE_BASE_URL}/settings/tier_pricing?${FIRESTORE_API_KEY_PARAM}`
   );
 
   if (response.status === 404 || !response.ok) {
@@ -145,88 +129,68 @@ async function fetchActiveProductsFromFirestore() {
   });
 }
 
+const getActiveProductsCached = unstable_cache(
+  async () => fetchActiveProductsFromFirestore(),
+  ['catalog:active-products'],
+  {
+    tags: [CATALOG_CACHE_TAG],
+    revalidate: CACHE_TTL_SECONDS,
+  }
+);
+
 /**
  * Returns active products with resolved tier/override pricing.
- * Reads from Cloudflare KV (`catalog:v1`, 300s TTL) with safe Firestore REST fallback.
+ * Cached via Next.js Data Cache (`catalog` tag, 300s revalidate) with Firestore REST backing.
  */
 export async function getActiveProducts() {
-  const kv = await getCatalogKv();
-  if (kv) {
-    try {
-      const cached = await kv.get(CATALOG_CACHE_KEY, 'json');
-      if (Array.isArray(cached)) {
-        return cached;
-      }
-    } catch (error) {
-      console.warn('catalogStore: KV read failed, falling back to Firestore:', error?.message || error);
-    }
-  }
-
-  let items;
   try {
-    items = await fetchActiveProductsFromFirestore();
+    return await getActiveProductsCached();
   } catch (error) {
     // Never cache empty fallback on transient Firestore failure.
     console.error('catalogStore: failed to load products from Firestore:', error);
     return [];
   }
-
-  if (kv) {
-    try {
-      await kv.put(CATALOG_CACHE_KEY, JSON.stringify(items), {
-        expirationTtl: CACHE_TTL_SECONDS,
-      });
-    } catch (error) {
-      console.warn('catalogStore: KV write failed:', error?.message || error);
-    }
-  }
-
-  return items;
 }
+
+const getProductBySlugCached = unstable_cache(
+  async (slug) => {
+    const products = await fetchActiveProductsFromFirestore();
+    return products.find((p) => (p.slug || toProductSlug(p.name)) === slug) || null;
+  },
+  ['catalog:product-by-slug'],
+  {
+    tags: [CATALOG_CACHE_TAG],
+    revalidate: CACHE_TTL_SECONDS,
+  }
+);
 
 /**
  * Returns a single active product matching the URL slug, or null.
  */
 export async function getProductBySlug(slug) {
   if (!slug) return null;
-  const products = await getActiveProducts();
-  return products.find((p) => (p.slug || toProductSlug(p.name)) === slug) || null;
+  try {
+    return await getProductBySlugCached(slug);
+  } catch (error) {
+    console.error('catalogStore: failed to load product by slug from Firestore:', error);
+    return null;
+  }
 }
 
 /**
- * Deletes the `catalog:v1` KV cache entry so subsequent reads refresh from Firestore.
+ * Invalidates the `catalog` cache tag and revalidates catalog routes so subsequent reads refresh from Firestore.
  */
 export async function bustCatalogCache() {
-  const kv = await getCatalogKv();
-  if (!kv) return false;
-  try {
-    await kv.delete(CATALOG_CACHE_KEY);
-    return true;
-  } catch (error) {
-    console.warn('catalogStore: KV delete failed:', error?.message || error);
-    return false;
-  }
+  revalidateTag(CATALOG_CACHE_TAG);
+  revalidatePath('/');
+  revalidatePath('/katalog');
+  revalidatePath('/katalog/[slug]', 'page');
+  return true;
 }
 
-/**
- * Returns up to 3 latest approved reviews for the Home page, KV-cached with 300s TTL.
- */
-export async function getApprovedReviews() {
-  const kv = await getCatalogKv();
-  if (kv) {
-    try {
-      const cached = await kv.get(REVIEWS_CACHE_KEY, 'json');
-      if (Array.isArray(cached)) {
-        return cached;
-      }
-    } catch (error) {
-      console.warn('catalogStore: reviews KV read failed:', error?.message || error);
-    }
-  }
-
-  let feedback;
-  try {
-    feedback = await runFirestoreQuery({
+const getApprovedReviewsCached = unstable_cache(
+  async () =>
+    runFirestoreQuery({
       from: [{ collectionId: 'reviews' }],
       where: {
         fieldFilter: {
@@ -237,33 +201,28 @@ export async function getApprovedReviews() {
       },
       orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }],
       limit: 3,
-    });
+    }),
+  ['reviews:approved'],
+  {
+    tags: [REVIEWS_CACHE_TAG],
+    revalidate: CACHE_TTL_SECONDS,
+  }
+);
+
+/**
+ * Returns up to 3 latest approved reviews for the Home page, cached with 300s revalidate.
+ */
+export async function getApprovedReviews() {
+  try {
+    return await getApprovedReviewsCached();
   } catch (error) {
     console.error('catalogStore: failed to load approved reviews:', error);
     return [];
   }
-
-  if (kv) {
-    try {
-      await kv.put(REVIEWS_CACHE_KEY, JSON.stringify(feedback), {
-        expirationTtl: CACHE_TTL_SECONDS,
-      });
-    } catch (error) {
-      console.warn('catalogStore: reviews KV write failed:', error?.message || error);
-    }
-  }
-
-  return feedback;
 }
 
 export async function bustReviewsCache() {
-  const kv = await getCatalogKv();
-  if (!kv) return false;
-  try {
-    await kv.delete(REVIEWS_CACHE_KEY);
-    return true;
-  } catch (error) {
-    console.warn('catalogStore: reviews KV delete failed:', error?.message || error);
-    return false;
-  }
+  revalidateTag(REVIEWS_CACHE_TAG);
+  revalidatePath('/');
+  return true;
 }
