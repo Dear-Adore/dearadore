@@ -1,9 +1,12 @@
 rules_version = '2';
 
+// Dikunci 2026-12-10. Website (server) memakai service account via REST (tidak terkena rules).
+// Script Factory di Mac login sebagai bot (custom token dengan claim bot=true).
+// Browser tidak mengakses Firestore langsung.
 service cloud.firestore {
   match /databases/{database}/documents {
     match /{document=**} {
-      allow read, write: if true; // PERHATIAN: Ini untuk mode development. Jangan dipakai saat production!
+      allow read, write: if request.auth != null && request.auth.token.bot == true;
     }
   }
 }

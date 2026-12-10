@@ -1,6 +1,5 @@
 import 'server-only';
-import { db } from './firebase';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { doc, getDoc, setDoc } from './firestoreAdmin';
 import { cookies } from 'next/headers';
 
 // User yang sedang login
@@ -13,7 +12,7 @@ export async function getSessionUser() {
 
 // Pastikan baris users ada (fallback).
 export async function ensureUserRow(authUser) {
-  const userRef = doc(db, 'users', authUser.id);
+  const userRef = doc('users', authUser.id);
   const userSnap = await getDoc(userRef);
   if (!userSnap.exists()) {
     await setDoc(userRef, {
@@ -30,7 +29,7 @@ export async function requireRole(roles = ['admin']) {
   const authUser = await getSessionUser();
   if (!authUser) throw new Error('Unauthorized');
   
-  let userRef = doc(db, 'users', authUser.id);
+  let userRef = doc('users', authUser.id);
   let userSnap = await getDoc(userRef);
   
   if (!userSnap.exists()) {
@@ -49,7 +48,7 @@ export async function requireRole(roles = ['admin']) {
 export async function getUserWithRole() {
   const authUser = await getSessionUser();
   if (!authUser) return null;
-  const userSnap = await getDoc(doc(db, 'users', authUser.id));
+  const userSnap = await getDoc(doc('users', authUser.id));
   if (userSnap.exists()) {
     const userData = userSnap.data();
     authUser.dbRole = userData.role;

@@ -1,6 +1,6 @@
 import 'server-only';
 import { unstable_cache, revalidatePath, revalidateTag } from 'next/cache';
-import { firebaseConfig } from './firebaseConfig';
+import { doc, getDoc, runQuery } from './firestoreAdmin';
 import {
   DEFAULT_TIER_PRICING,
   normalizeTierPricing,
@@ -10,8 +10,6 @@ import {
 const CACHE_TTL_SECONDS = 300;
 const CATALOG_CACHE_TAG = 'catalog';
 const REVIEWS_CACHE_TAG = 'reviews';
-const FIRESTORE_BASE_URL = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default)/documents`;
-const FIRESTORE_API_KEY_PARAM = `key=${encodeURIComponent(firebaseConfig.apiKey)}`;
 
 export function toProductSlug(title) {
   return String(title || '')
@@ -20,81 +18,14 @@ export function toProductSlug(title) {
     .replace(/(^-|-$)+/g, '');
 }
 
-function decodeFirestoreValue(value) {
-  if (value == null || typeof value !== 'object') return null;
-  if ('nullValue' in value) return null;
-  if ('stringValue' in value) return value.stringValue;
-  if ('integerValue' in value) return Number(value.integerValue);
-  if ('doubleValue' in value) return Number(value.doubleValue);
-  if ('booleanValue' in value) return Boolean(value.booleanValue);
-  if ('timestampValue' in value) {
-    const ms = Date.parse(value.timestampValue);
-    return Number.isNaN(ms) ? value.timestampValue : new Date(ms).toISOString();
-  }
-  if ('arrayValue' in value) {
-    const values = value.arrayValue?.values;
-    return Array.isArray(values) ? values.map(decodeFirestoreValue) : [];
-  }
-  if ('mapValue' in value) {
-    return decodeFirestoreFields(value.mapValue?.fields);
-  }
-  if ('referenceValue' in value) return value.referenceValue;
-  if ('geoPointValue' in value) return value.geoPointValue;
-  if ('bytesValue' in value) return value.bytesValue;
-  return null;
-}
-
-function decodeFirestoreFields(fields) {
-  if (!fields || typeof fields !== 'object') return {};
-  const result = {};
-  for (const [key, val] of Object.entries(fields)) {
-    result[key] = decodeFirestoreValue(val);
-  }
-  return result;
-}
-
-function decodeFirestoreDocument(doc) {
-  if (!doc) return null;
-  const docId = doc.name ? doc.name.split('/').pop() : undefined;
-  const decoded = decodeFirestoreFields(doc.fields);
-  return docId ? { id: docId, ...decoded } : decoded;
-}
-
-async function runFirestoreQuery(structuredQuery) {
-  const response = await fetch(`${FIRESTORE_BASE_URL}:runQuery?${FIRESTORE_API_KEY_PARAM}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ structuredQuery }),
-  });
-
-  if (!response.ok) {
-    const body = await response.text().catch(() => '');
-    throw new Error(`Firestore runQuery failed (${response.status}): ${body}`);
-  }
-
-  const rows = await response.json();
-  if (!Array.isArray(rows)) return [];
-  return rows
-    .filter((entry) => entry && entry.document)
-    .map((entry) => decodeFirestoreDocument(entry.document));
-}
-
 async function fetchTierPricingFromFirestore() {
-  const response = await fetch(
-    `${FIRESTORE_BASE_URL}/settings/tier_pricing?${FIRESTORE_API_KEY_PARAM}`
-  );
-
-  if (response.status === 404 || !response.ok) {
-    return null;
-  }
-
-  const doc = await response.json();
-  return doc?.fields ? decodeFirestoreFields(doc.fields) : null;
+  const snap = await getDoc(doc('settings', 'tier_pricing'));
+  return snap.exists() ? snap.data() : null;
 }
 
 async function fetchActiveProductsFromFirestore() {
   const [products, rawTierPricing] = await Promise.all([
-    runFirestoreQuery({
+    runQuery({
       from: [{ collectionId: 'products' }],
       where: {
         fieldFilter: {
@@ -191,7 +122,7 @@ export async function bustCatalogCache() {
 
 const getApprovedReviewsCached = unstable_cache(
   async () =>
-    runFirestoreQuery({
+    runQuery({
       from: [{ collectionId: 'reviews' }],
       where: {
         fieldFilter: {

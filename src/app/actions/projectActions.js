@@ -1,7 +1,16 @@
 'use server';
 
-import { db } from '../../lib/firebase';
-import { collection, doc, getDocs, getDoc, setDoc, updateDoc, deleteDoc, query, where } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDocs,
+  getDoc,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  query,
+  where,
+} from '../../lib/firestoreAdmin';
 import { ensureUserRow, getSessionUser, requireRole } from '../../lib/auth';
 
 export async function saveDraft(themeId, themeName, formData) {
@@ -10,14 +19,14 @@ export async function saveDraft(themeId, themeName, formData) {
     if (!user) return { success: false, error: 'Unauthorized' };
     await ensureUserRow(user);
 
-    const q = query(collection(db, 'drafts'), where('userId', '==', user.id), where('themeId', '==', themeId));
+    const q = query(collection('drafts'), where('userId', '==', user.id), where('themeId', '==', themeId));
     const snap = await getDocs(q);
 
     if (!snap.empty) {
       await updateDoc(snap.docs[0].ref, { formData, updatedAt: new Date().toISOString() });
     } else {
       const draftId = crypto.randomUUID();
-      await setDoc(doc(db, 'drafts', draftId), {
+      await setDoc(doc('drafts', draftId), {
         id: draftId,
         userId: user.id,
         themeId,
@@ -40,12 +49,12 @@ export async function deleteDraft(identifier) {
     const user = await getSessionUser();
     if (!user) return { success: false, error: 'Unauthorized' };
 
-    const userSnap = await getDoc(doc(db, 'users', user.id));
+    const userSnap = await getDoc(doc('users', user.id));
     const role = userSnap.exists() ? userSnap.data().role : 'user';
 
     // Identifier could be draftId or themeId. Need to search.
-    const q1 = query(collection(db, 'drafts'), where('id', '==', identifier));
-    const q2 = query(collection(db, 'drafts'), where('themeId', '==', identifier));
+    const q1 = query(collection('drafts'), where('id', '==', identifier));
+    const q2 = query(collection('drafts'), where('themeId', '==', identifier));
     
     let draftsToDelete = [];
     const snap1 = await getDocs(q1);
@@ -72,7 +81,7 @@ export async function toggleFavorite(themeId) {
     if (!user) return { success: false, error: 'Unauthorized' };
     await ensureUserRow(user);
 
-    const q = query(collection(db, 'favorites'), where('userId', '==', user.id), where('productId', '==', themeId));
+    const q = query(collection('favorites'), where('userId', '==', user.id), where('productId', '==', themeId));
     const snap = await getDocs(q);
 
     if (!snap.empty) {
@@ -80,7 +89,7 @@ export async function toggleFavorite(themeId) {
       return { success: true, isFavorite: false };
     } else {
       const favId = crypto.randomUUID();
-      await setDoc(doc(db, 'favorites', favId), {
+      await setDoc(doc('favorites', favId), {
         id: favId,
         userId: user.id,
         productId: themeId,
@@ -99,7 +108,7 @@ export async function getUserFavorites() {
     const user = await getSessionUser();
     if (!user) return { success: false, data: [] };
 
-    const q = query(collection(db, 'favorites'), where('userId', '==', user.id));
+    const q = query(collection('favorites'), where('userId', '==', user.id));
     const snap = await getDocs(q);
     const data = JSON.parse(JSON.stringify(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
     return { success: true, data };
@@ -113,7 +122,7 @@ export async function getUserDrafts() {
     const user = await getSessionUser();
     if (!user) return { success: false, data: [] };
 
-    const q = query(collection(db, 'drafts'), where('userId', '==', user.id));
+    const q = query(collection('drafts'), where('userId', '==', user.id));
     const snap = await getDocs(q);
     const data = JSON.parse(JSON.stringify(snap.docs.map(d => ({ id: d.id, ...d.data() }))));
     return { success: true, data };
@@ -125,7 +134,7 @@ export async function getUserDrafts() {
 export async function validatePromoCode(code) {
   try {
     const user = await getSessionUser();
-    const q = query(collection(db, 'promocodes'), where('code', '==', code));
+    const q = query(collection('promocodes'), where('code', '==', code));
     const snap = await getDocs(q);
     
     if (snap.empty) {
@@ -140,7 +149,7 @@ export async function validatePromoCode(code) {
     }
 
     if (user && user.id) {
-      const userSnap = await getDoc(doc(db, 'users', user.id));
+      const userSnap = await getDoc(doc('users', user.id));
       if (userSnap.exists()) {
         const userData = userSnap.data();
         if (userData.usedPromos && userData.usedPromos.includes(code)) {
@@ -161,14 +170,14 @@ export async function getUserPromocodes() {
     const user = await getSessionUser();
     if (!user) return { success: false, data: [] };
 
-    const userSnap = await getDoc(doc(db, 'users', user.id));
+    const userSnap = await getDoc(doc('users', user.id));
     if (!userSnap.exists()) return { success: true, data: [] };
     const userData = userSnap.data();
 
     // 1. Fetch specifically assigned promos
     let allPromos = [];
     if (userData.email) {
-      const qEmail = query(collection(db, 'promocodes'), where('assignedEmail', '==', userData.email));
+      const qEmail = query(collection('promocodes'), where('assignedEmail', '==', userData.email));
       const snapEmail = await getDocs(qEmail);
       allPromos = snapEmail.docs.map(d => ({ id: d.id, ...d.data() }));
     }
@@ -183,7 +192,7 @@ export async function getUserPromocodes() {
       }
       
       for (const chunk of chunks) {
-        const qClaimed = query(collection(db, 'promocodes'), where('code', 'in', chunk));
+        const qClaimed = query(collection('promocodes'), where('code', 'in', chunk));
         const snapClaimed = await getDocs(qClaimed);
         snapClaimed.docs.forEach(d => {
           const data = { id: d.id, ...d.data() };

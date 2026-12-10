@@ -7,7 +7,9 @@ export const metadata = {
     'Jelajahi koleksi tema undangan digital Dear Adore untuk pernikahan, ulang tahun, pawiwahan, mepandes, dan berbagai acara spesial.',
 };
 
-export const revalidate = 300;
+// Render on-demand on the Worker so build never requires FIREBASE_SERVICE_ACCOUNT;
+// catalogStore's unstable_cache (300s + tag revalidation) still caches Firestore reads in R2.
+export const dynamic = 'force-dynamic';
 
 export default async function KatalogPage() {
   const active = await getActiveProducts();

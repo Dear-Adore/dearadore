@@ -1,11 +1,9 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
 import { firebaseConfig } from './firebaseConfig';
 
-// Initialize Firebase only once
+// Initialize Firebase Auth only (Firestore access is server-only via firestoreAdmin)
 const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
-const db = getFirestore(app);
 const auth = getAuth(app);
 
-export { app, db, auth, firebaseConfig };
+export { app, auth, firebaseConfig };
