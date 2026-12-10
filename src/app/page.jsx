@@ -1,11 +1,9 @@
 import Image from 'next/image';
 import Link from 'next/link';
-import { collection, doc, query, where, orderBy, getDocs, getDoc, limit } from 'firebase/firestore';
 import {
   ArrowRight,
   ArrowUpRight,
   Check,
-  Clover,
   CreditCard,
   MessageCircle,
   Music,
@@ -14,13 +12,8 @@ import {
   Star,
   Timer,
 } from 'lucide-react';
-import { db } from '../lib/firebase';
 import { DEFAULT_ADDITIONAL_FEATURES, DEFAULT_ESSENTIAL_FEATURES } from '../data/katalogData';
-import {
-  DEFAULT_TIER_PRICING,
-  normalizeTierPricing,
-  resolveProductPricing,
-} from '../lib/pricingEngine';
+import { getActiveProducts, getApprovedReviews } from '../lib/catalogStore';
 import PromoBanner from '../components/PromoBanner';
 
 export const metadata = {
@@ -29,8 +22,7 @@ export const metadata = {
     'Pilih tema undangan digital Dear Adore, lengkapi detail acara, dan bagikan undangan dengan RSVP, musik, serta video dari ponsel Anda.',
 };
 
-// ponytail: ISR (60s) keeps the home page static-fast; ceiling is a 1-minute lag after admin edits. Move to tag-based revalidation if edits must show instantly.
-export const revalidate = 60;
+export const revalidate = 300;
 
 const steps = [
   {
@@ -56,35 +48,14 @@ const toSlug = (title) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replac
 
 async function loadHomeData() {
   try {
-    const productsRef = collection(db, 'products');
-    const qProducts = query(productsRef, where('status', '==', 'Aktif'), orderBy('createdAt', 'desc'));
-    const [prodSnap, tierSnap] = await Promise.all([
-      getDocs(qProducts),
-      getDoc(doc(db, 'settings', 'tier_pricing')).catch(() => null),
+    const [items, feedback] = await Promise.all([
+      getActiveProducts(),
+      getApprovedReviews(),
     ]);
-    const tierPricing = normalizeTierPricing(
-      tierSnap && tierSnap.exists() ? tierSnap.data() : DEFAULT_TIER_PRICING
-    );
-    const items = prodSnap.docs.map((d) => {
-      const raw = { id: d.id, ...d.data() };
-      const resolved = resolveProductPricing(raw, tierPricing);
-      return {
-        ...raw,
-        price: resolved.price,
-        originalPrice: resolved.originalPrice,
-        hasDiscount: resolved.hasDiscount,
-        discountPercent: resolved.discountPercent,
-      };
-    });
-
-    const reviewsRef = collection(db, 'reviews');
-    const qReviews = query(reviewsRef, where('status', '==', 'Approved'), orderBy('createdAt', 'desc'), limit(3));
-    const revSnap = await getDocs(qReviews);
-    const feedback = revSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
     return { items, feedback };
   } catch (error) {
-    console.error("Gagal load data dari Firestore:", error);
+    console.error("Gagal load data katalog:", error);
     // Home must still render when the database is unreachable.
     return { items: [], feedback: [] };
   }
@@ -92,7 +63,6 @@ async function loadHomeData() {
 
 export default async function Home() {
   const { items, feedback } = await loadHomeData();
-  const heroProduct = items.find((item) => item.previewImage);
   const featured = items.slice(0, 4);
 
   return (

@@ -40,7 +40,6 @@ import ProjectThumbnail from '../../components/ProjectThumbnail';
 import { auth } from '../../lib/firebase';
 import { onAuthStateChanged, updateProfile, updatePassword, signOut } from 'firebase/auth';
 import LoginView from '../../components/LoginView';
-import { AdoreCache } from '../../lib/adoreCache';
 import { ORDER_STATUS, normalizeOrderStatus } from '../../lib/orderSchema';
 
 const statusTabs = [
@@ -99,18 +98,6 @@ export default function AkunPage() {
           setIsLoading(false);
           return;
         }
-
-        // --- SWR CACHE CHECK ---
-        const CACHE_KEY = `akun_data_${user.id}`;
-        const cachedData = AdoreCache.get(CACHE_KEY);
-        if (cachedData) {
-          setAllProjects(cachedData);
-          setIsLoading(false); // Render instantly with cached data
-        }
-
-
-
-
 
         const [ordersRes, draftsRes, favsRes, productsRes, promosRes] = await Promise.all([
           getUserOrders(),
@@ -297,7 +284,6 @@ export default function AkunPage() {
         };
         
         setAllProjects(newProjects);
-        AdoreCache.set(`akun_data_${user.id}`, newProjects, 1000 * 60 * 5); // Cache for 5 mins
 
       } catch (e) {
         console.error('Error loading orders in AkunPage:', e);
