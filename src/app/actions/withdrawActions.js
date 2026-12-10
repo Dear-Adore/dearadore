@@ -1,7 +1,16 @@
 'use server';
 
-import { db } from '../../lib/firebase';
-import { collection, doc, getDocs, getDoc, setDoc, updateDoc, query, orderBy, where } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDocs,
+  getDoc,
+  setDoc,
+  updateDoc,
+  query,
+  orderBy,
+  where,
+} from '../../lib/firestoreAdmin';
 import { requireRole, ensureUserRow, getSessionUser } from '../../lib/auth';
 import { getSalesDashboard } from './salesActions';
 
@@ -14,7 +23,7 @@ export async function requestWithdrawal(amount, paymentMethod, accountNumber) {
     if (amount < 25000) throw new Error('Minimal penarikan adalah Rp 25.000');
     if (!paymentMethod || !accountNumber) throw new Error('Metode pembayaran dan nomor rekening wajib diisi.');
 
-    const userSnap = await getDoc(doc(db, 'users', user.id));
+    const userSnap = await getDoc(doc('users', user.id));
     if (!userSnap.exists()) throw new Error('User not found');
     const role = userSnap.data().role;
     
@@ -33,7 +42,7 @@ export async function requestWithdrawal(amount, paymentMethod, accountNumber) {
 
     const withdrawId = `wd_${Date.now()}_${Math.floor(Math.random() * 65536).toString(16).padStart(4, '0')}`;
     
-    await setDoc(doc(db, 'withdrawals', withdrawId), {
+    await setDoc(doc('withdrawals', withdrawId), {
       id: withdrawId,
       agentId: user.id,
       amount,
@@ -56,17 +65,17 @@ export async function getWithdrawals(agentId = null) {
     const user = await getSessionUser();
     if (!user) throw new Error('Unauthorized');
     
-    const userSnap = await getDoc(doc(db, 'users', user.id));
+    const userSnap = await getDoc(doc('users', user.id));
     const role = userSnap.exists() ? userSnap.data().role : 'user';
 
     let q;
     if (role === 'agent' || role === 'sales') {
-      q = query(collection(db, 'withdrawals'), where('agentId', '==', user.id), orderBy('createdAt', 'desc'));
+      q = query(collection('withdrawals'), where('agentId', '==', user.id), orderBy('createdAt', 'desc'));
     } else if (['admin', 'finance'].includes(role)) {
       if (agentId) {
-        q = query(collection(db, 'withdrawals'), where('agentId', '==', agentId), orderBy('createdAt', 'desc'));
+        q = query(collection('withdrawals'), where('agentId', '==', agentId), orderBy('createdAt', 'desc'));
       } else {
-        q = query(collection(db, 'withdrawals'), orderBy('createdAt', 'desc'));
+        q = query(collection('withdrawals'), orderBy('createdAt', 'desc'));
       }
     } else {
       throw new Error('Unauthorized');
@@ -76,7 +85,7 @@ export async function getWithdrawals(agentId = null) {
     const data = [];
     for (const d of snap.docs) {
       const wd = { id: d.id, ...d.data() };
-      const agentSnap = await getDoc(doc(db, 'users', wd.agentId));
+      const agentSnap = await getDoc(doc('users', wd.agentId));
       if (agentSnap.exists()) {
         wd.agentName = agentSnap.data().name;
       }
@@ -94,7 +103,7 @@ export async function approveWithdrawal(withdrawId, proofUrl) {
   try {
     await requireRole(['admin', 'finance']);
     
-    const wRef = doc(db, 'withdrawals', withdrawId);
+    const wRef = doc('withdrawals', withdrawId);
     await updateDoc(wRef, { 
       status: 'completed', 
       proofUrl,
@@ -104,7 +113,7 @@ export async function approveWithdrawal(withdrawId, proofUrl) {
     const wSnap = await getDoc(wRef);
     if (wSnap.exists()) {
       const expId = `exp_${Date.now()}`;
-      await setDoc(doc(db, 'expenses', expId), {
+      await setDoc(doc('expenses', expId), {
         id: expId,
         title: `Pencairan Komisi Agen`,
         amount: wSnap.data().amount,
@@ -126,7 +135,7 @@ export async function getMyStats() {
     const user = await getSessionUser();
     if (!user) throw new Error('Unauthorized');
 
-    const userSnap = await getDoc(doc(db, 'users', user.id));
+    const userSnap = await getDoc(doc('users', user.id));
     if (!userSnap.exists() || !['agent', 'sales'].includes(userSnap.data().role)) {
       return { success: true, data: null };
     }
@@ -140,7 +149,7 @@ export async function getMyStats() {
     const { stats } = dashboard.data;
     const totalCommission = stats.paidCommission;
 
-    const wQuery = query(collection(db, 'withdrawals'), where('agentId', '==', user.id));
+    const wQuery = query(collection('withdrawals'), where('agentId', '==', user.id));
     const wSnap = await getDocs(wQuery);
     
     const withdrawn = wSnap.docs.reduce((sum, d) => sum + (d.data().amount || 0), 0);

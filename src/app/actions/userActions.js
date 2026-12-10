@@ -1,7 +1,16 @@
 'use server';
 
-import { db } from '../../lib/firebase';
-import { collection, doc, getDocs, getDoc, setDoc, updateDoc, query, orderBy, where } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDocs,
+  getDoc,
+  setDoc,
+  updateDoc,
+  query,
+  orderBy,
+  where,
+} from '../../lib/firestoreAdmin';
 import { requireRole } from '../../lib/auth';
 
 const ROLES = ['user', 'agent', 'finance', 'sales', 'admin'];
@@ -12,7 +21,7 @@ export async function claimPromoCode(promoCode) {
     const authUser = await getSessionUser();
     if (!authUser) throw new Error("Not logged in");
 
-    const userRef = doc(db, 'users', authUser.id);
+    const userRef = doc('users', authUser.id);
     const userSnap = await getDoc(userRef);
     if (!userSnap.exists()) throw new Error("User not found");
     const userData = userSnap.data();
@@ -23,7 +32,7 @@ export async function claimPromoCode(promoCode) {
     }
 
     // Verify if this promo code actually exists in the database
-    const qCheck = query(collection(db, 'promocodes'), where('code', '==', promoCode));
+    const qCheck = query(collection('promocodes'), where('code', '==', promoCode));
     const snap = await getDocs(qCheck);
     if (snap.empty) {
       return { success: false, error: "Kode promo tidak ditemukan di database." };
@@ -42,7 +51,7 @@ export async function claimPromoCode(promoCode) {
 export async function getUsers() {
   try {
     await requireRole(['admin', 'agent']);
-    const q = query(collection(db, 'users'), orderBy('createdAt', 'desc'));
+    const q = query(collection('users'), orderBy('createdAt', 'desc'));
     const snap = await getDocs(q);
     const data = JSON.parse(JSON.stringify(snap.docs.map(doc => ({ id: doc.id, ...doc.data() }))));
     return { success: true, data };
@@ -56,16 +65,16 @@ export async function updateUserRole(userId, newRole) {
     const me = await requireRole(['admin']);
     if (!ROLES.includes(newRole)) throw new Error('Role tidak valid');
     if (userId === me.id && newRole !== 'admin') throw new Error('Tidak bisa menurunkan role sendiri');
-    await updateDoc(doc(db, 'users', userId), { role: newRole });
+    await updateDoc(doc('users', userId), { role: newRole });
 
     if (newRole === 'agent' || newRole === 'sales') {
-      const pQuery = query(collection(db, 'promocodes'), where('agentId', '==', userId));
+      const pQuery = query(collection('promocodes'), where('agentId', '==', userId));
       const pSnap = await getDocs(pQuery);
       if (pSnap.empty) {
         const randomStr = Math.random().toString(36).substring(2, 6).toUpperCase(); // 4 chars
         const promoCode = `ADORE${randomStr}`;
         const id = `promo_${Date.now()}`;
-        await setDoc(doc(db, 'promocodes', id), {
+        await setDoc(doc('promocodes', id), {
           id,
           code: promoCode,
           discountPercent: 10,
@@ -85,7 +94,7 @@ export async function updateUserRole(userId, newRole) {
 export async function syncUserToDatabase(userData) {
   try {
     const { id, email, name, phone } = userData;
-    const userRef = doc(db, 'users', id);
+    const userRef = doc('users', id);
     const userSnap = await getDoc(userRef);
     
     if (!userSnap.exists()) {
@@ -116,16 +125,16 @@ export async function getSalesStats() {
   try {
     await requireRole(['admin', 'finance', 'agent', 'sales']);
     
-    const agentsSnap = await getDocs(query(collection(db, 'users'), where('role', 'in', ['agent', 'sales'])));
+    const agentsSnap = await getDocs(query(collection('users'), where('role', 'in', ['agent', 'sales'])));
     const agents = JSON.parse(JSON.stringify(agentsSnap.docs.map(d => ({ id: d.id, ...d.data() }))));
     
-    const promosSnap = await getDocs(collection(db, 'promocodes'));
+    const promosSnap = await getDocs(collection('promocodes'));
     const allPromos = JSON.parse(JSON.stringify(promosSnap.docs.map(d => ({ id: d.id, ...d.data() }))));
     
-    const ordersSnap = await getDocs(query(collection(db, 'orders')));
+    const ordersSnap = await getDocs(query(collection('orders')));
     const allOrders = JSON.parse(JSON.stringify(ordersSnap.docs.map(d => ({ id: d.id, ...d.data() })))).filter(o => o.agentId);
     
-    const wSnap = await getDocs(collection(db, 'withdrawals'));
+    const wSnap = await getDocs(collection('withdrawals'));
     const allWithdrawals = JSON.parse(JSON.stringify(wSnap.docs.map(d => ({ id: d.id, ...d.data() }))));
     
     const stats = agents.map(agent => {

@@ -1,6 +1,5 @@
 'use server';
 
-import { db } from '../../lib/firebase';
 import {
   collection,
   doc,
@@ -14,7 +13,7 @@ import {
   where,
   increment,
   arrayUnion,
-} from 'firebase/firestore';
+} from '../../lib/firestoreAdmin';
 import { ensureUserRow, requireRole, getSessionUser } from '../../lib/auth';
 import {
   calculateOrderPricing,
@@ -65,7 +64,7 @@ async function resolvePromo(promoCodeInput, user) {
   const code = String(promoCodeInput || '').trim().toUpperCase();
   if (!code) return null;
 
-  const promoSnap = await getDocs(query(collection(db, 'promocodes'), where('code', '==', code)));
+  const promoSnap = await getDocs(query(collection('promocodes'), where('code', '==', code)));
   if (promoSnap.empty) return null;
 
   const promoDoc = promoSnap.docs[0];
@@ -92,7 +91,7 @@ export async function createOrder(data) {
     if (!authUser) return { success: false, error: 'Unauthorized' };
     await ensureUserRow(authUser);
 
-    const userSnap = await getDoc(doc(db, 'users', authUser.id));
+    const userSnap = await getDoc(doc('users', authUser.id));
     const user = userSnap.exists() ? { id: authUser.id, ...userSnap.data() } : { id: authUser.id };
 
     const formattedPhone = formatIndonesiaPhone(data.contactPhone || user.phone || '');
@@ -101,11 +100,11 @@ export async function createOrder(data) {
       const updateData = {};
       if (data.contactName) updateData.name = data.contactName;
       if (formattedPhone) updateData.phone = formattedPhone;
-      await updateDoc(doc(db, 'users', user.id), updateData);
+      await updateDoc(doc('users', user.id), updateData);
     }
 
     const orderId = data.id || generateOrderId();
-    const orderSnap = await getDoc(doc(db, 'orders', orderId));
+    const orderSnap = await getDoc(doc('orders', orderId));
     const existingOrder = orderSnap.exists() ? orderSnap.data() : null;
 
     if (existingOrder && existingOrder.userId && existingOrder.userId !== user.id) {
@@ -116,7 +115,7 @@ export async function createOrder(data) {
     const nextStatus = isDraft ? ORDER_STATUS.DRAFT : ORDER_STATUS.PROCESSING;
 
     // Fetch authoritative theme price & tier discount config from catalog
-    const tierSnap = await getDoc(doc(db, 'settings', 'tier_pricing')).catch(() => null);
+    const tierSnap = await getDoc(doc('settings', 'tier_pricing')).catch(() => null);
     const tierPricing = normalizeTierPricing(
       tierSnap && tierSnap.exists() ? tierSnap.data() : DEFAULT_TIER_PRICING
     );
@@ -129,7 +128,7 @@ export async function createOrder(data) {
     let themeFeatures = [];
 
     if (data.themeId) {
-      const pSnap = await getDoc(doc(db, 'products', data.themeId));
+      const pSnap = await getDoc(doc('products', data.themeId));
       if (pSnap.exists()) {
         const prod = pSnap.data();
         const resolved = resolveProductPricing(prod, tierPricing);
@@ -164,7 +163,7 @@ export async function createOrder(data) {
 
     if (!isDraft && promoResult && existingOrder?.promoCode !== promoResult.code) {
       await updateDoc(promoResult.docRef, { used: increment(1) });
-      await updateDoc(doc(db, 'users', user.id), { usedPromos: arrayUnion(promoResult.code) });
+      await updateDoc(doc('users', user.id), { usedPromos: arrayUnion(promoResult.code) });
     }
 
     const now = new Date().toISOString();
@@ -220,7 +219,7 @@ export async function createOrder(data) {
       updatedAt: now,
     };
 
-    await setDoc(doc(db, 'orders', orderId), orderData, { merge: true });
+    await setDoc(doc('orders', orderId), orderData, { merge: true });
 
     return {
       success: true,
@@ -257,8 +256,8 @@ export async function createManualOrder(input) {
     if (!input?.themeId) return { success: false, error: 'Tema wajib dipilih.' };
 
     const [prodSnap, tierSnap] = await Promise.all([
-      getDoc(doc(db, 'products', input.themeId)),
-      getDoc(doc(db, 'settings', 'tier_pricing')).catch(() => null),
+      getDoc(doc('products', input.themeId)),
+      getDoc(doc('settings', 'tier_pricing')).catch(() => null),
     ]);
     if (!prodSnap.exists()) return { success: false, error: 'Tema tidak ditemukan di katalog.' };
     const prod = prodSnap.data();
@@ -317,7 +316,7 @@ export async function createManualOrder(input) {
       updatedAt: now,
     };
 
-    await setDoc(doc(db, 'orders', orderId), orderData);
+    await setDoc(doc('orders', orderId), orderData);
 
     return {
       success: true,
@@ -336,7 +335,7 @@ export async function getOrderForForm(orderId, token) {
   try {
     if (!orderId || !token) return { success: false, error: 'Tautan pesanan tidak valid.' };
 
-    const orderSnap = await getDoc(doc(db, 'orders', orderId));
+    const orderSnap = await getDoc(doc('orders', orderId));
     if (!orderSnap.exists()) return { success: false, error: 'Pesanan tidak ditemukan.' };
 
     const order = orderSnap.data();
@@ -354,7 +353,7 @@ export async function getOrderForForm(orderId, token) {
     };
 
     if (order.themeId) {
-      const pSnap = await getDoc(doc(db, 'products', order.themeId));
+      const pSnap = await getDoc(doc('products', order.themeId));
       if (pSnap.exists()) {
         const prod = pSnap.data();
         theme = {
@@ -400,7 +399,7 @@ export async function submitManualOrderForm(orderId, token, data) {
   try {
     if (!orderId || !token) return { success: false, error: 'Tautan pesanan tidak valid.' };
 
-    const orderRef = doc(db, 'orders', orderId);
+    const orderRef = doc('orders', orderId);
     const orderSnap = await getDoc(orderRef);
     if (!orderSnap.exists()) return { success: false, error: 'Pesanan tidak ditemukan.' };
 
@@ -417,7 +416,7 @@ export async function submitManualOrderForm(orderId, token, data) {
     let themeFeatures = [];
     let themeCategory = order.themeCategory || 'Basic';
     if (order.themeId) {
-      const pSnap = await getDoc(doc(db, 'products', order.themeId));
+      const pSnap = await getDoc(doc('products', order.themeId));
       if (pSnap.exists()) {
         const prod = pSnap.data();
         themeFeatures = prod.features || [];
@@ -539,7 +538,7 @@ export async function getUserOrders() {
     const user = await getSessionUser();
     if (!user) return { success: false, data: [] };
 
-    const q = query(collection(db, 'orders'), where('userId', '==', user.id));
+    const q = query(collection('orders'), where('userId', '==', user.id));
     const snap = await getDocs(q);
     let data = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     data.sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
@@ -553,7 +552,7 @@ export async function getUserOrders() {
 export async function getOrders() {
   try {
     await requireRole(['admin', 'agent', 'finance', 'sales']);
-    const q = query(collection(db, 'orders'), orderBy('createdAt', 'desc'));
+    const q = query(collection('orders'), orderBy('createdAt', 'desc'));
     const snap = await getDocs(q);
     const data = JSON.parse(JSON.stringify(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
     return { success: true, data };
@@ -565,7 +564,7 @@ export async function getOrders() {
 export async function updateOrderStatus(orderId, newStatus) {
   try {
     await requireRole(['admin', 'agent', 'sales']);
-    await updateDoc(doc(db, 'orders', orderId), {
+    await updateDoc(doc('orders', orderId), {
       status: normalizeOrderStatus(newStatus),
       updatedAt: new Date().toISOString(),
     });
@@ -578,7 +577,7 @@ export async function updateOrderStatus(orderId, newStatus) {
 export async function confirmOrderPayment(orderId, paidAmountOverride) {
   try {
     await requireRole(['admin', 'agent', 'sales', 'finance']);
-    const orderRef = doc(db, 'orders', orderId);
+    const orderRef = doc('orders', orderId);
     const snap = await getDoc(orderRef);
     if (!snap.exists()) return { success: false, error: 'Pesanan tidak ditemukan.' };
 
@@ -609,7 +608,7 @@ export async function confirmOrderPayment(orderId, paidAmountOverride) {
 export async function updateManualOrderConfig(orderId, updates) {
   try {
     await requireRole(['admin', 'agent']);
-    const orderRef = doc(db, 'orders', orderId);
+    const orderRef = doc('orders', orderId);
     const snap = await getDoc(orderRef);
     if (!snap.exists()) return { success: false, error: 'Pesanan tidak ditemukan.' };
 
@@ -652,7 +651,7 @@ export async function updateManualOrderConfig(orderId, updates) {
 export async function updateOrderLinks(orderId, previewUrl, rsvpUrl, deadlineDays, packageData) {
   try {
     const authUser = await requireRole(['admin', 'agent']);
-    const snap = await getDoc(doc(db, 'orders', orderId));
+    const snap = await getDoc(doc('orders', orderId));
     if (!snap.exists()) throw new Error('Not found');
     const orderData = snap.data();
 
@@ -668,7 +667,7 @@ export async function updateOrderLinks(orderId, previewUrl, rsvpUrl, deadlineDay
     };
     const newStatus = previewUrl && rsvpUrl ? ORDER_STATUS.COMPLETED : ORDER_STATUS.PROCESSING;
 
-    await updateDoc(doc(db, 'orders', orderId), {
+    await updateDoc(doc('orders', orderId), {
       packageData: updatedPackageData,
       status: newStatus,
       updatedAt: new Date().toISOString(),
@@ -682,7 +681,7 @@ export async function updateOrderLinks(orderId, previewUrl, rsvpUrl, deadlineDay
 export async function deleteOrder(orderId) {
   try {
     const authUser = await requireRole(['admin', 'agent', 'sales', 'user']);
-    const snap = await getDoc(doc(db, 'orders', orderId));
+    const snap = await getDoc(doc('orders', orderId));
     if (!snap.exists()) return { success: true };
     const orderData = snap.data();
 
@@ -696,11 +695,11 @@ export async function deleteOrder(orderId) {
       throw new Error('Unauthorized');
     }
 
-    await deleteDoc(doc(db, 'orders', orderId));
+    await deleteDoc(doc('orders', orderId));
 
-    const draftSnap = await getDoc(doc(db, 'drafts', orderId));
+    const draftSnap = await getDoc(doc('drafts', orderId));
     if (draftSnap.exists()) {
-      await deleteDoc(doc(db, 'drafts', orderId));
+      await deleteDoc(doc('drafts', orderId));
     }
 
     return { success: true };

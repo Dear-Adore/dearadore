@@ -1,7 +1,16 @@
 'use server';
 
-import { db } from '../../lib/firebase';
-import { collection, doc, getDocs, getDoc, setDoc, updateDoc, query, orderBy, where } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDocs,
+  getDoc,
+  setDoc,
+  updateDoc,
+  query,
+  orderBy,
+  where,
+} from '../../lib/firestoreAdmin';
 import { requireRole } from '../../lib/auth';
 import {
   SALES_PACKAGES,
@@ -16,7 +25,7 @@ const codeFor = (userId) => `HERO-${userId.replace(/[^a-zA-Z0-9]/g, '').slice(0,
 
 async function ensurePromo(user) {
   const code = codeFor(user.id);
-  const q = query(collection(db, 'promocodes'), where('code', '==', code));
+  const q = query(collection('promocodes'), where('code', '==', code));
   const snap = await getDocs(q);
   if (!snap.empty) {
     return { id: snap.docs[0].id, ...snap.docs[0].data() };
@@ -32,12 +41,12 @@ async function ensurePromo(user) {
     agentId: user.id,
     createdAt: new Date().toISOString()
   };
-  await setDoc(doc(db, 'promocodes', id), newPromo);
+  await setDoc(doc('promocodes', id), newPromo);
   return newPromo;
 }
 
 const ordersByCode = async (code) => {
-  const q = query(collection(db, 'orders'), orderBy('createdAt', 'desc'));
+  const q = query(collection('orders'), orderBy('createdAt', 'desc'));
   const snap = await getDocs(q);
   // Manual filter because Firestore json subfield queries are limited
   return JSON.parse(JSON.stringify(snap.docs.map(d => ({ id: d.id, ...d.data() }))))
@@ -91,7 +100,7 @@ export async function getSalesDashboard() {
 export async function getSalesThemes() {
   try {
     await requireRole(SALES_ROLES);
-    const q = query(collection(db, 'products'), where('status', '==', 'Aktif'));
+    const q = query(collection('products'), where('status', '==', 'Aktif'));
     const snap = await getDocs(q);
     let data = snap.docs.map(d => ({ id: d.id, name: d.data().name, category: d.data().category }));
     data.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
@@ -110,7 +119,7 @@ export async function createSalesOrder(input) {
     const eventDate = new Date(input.eventDate);
     if (isNaN(eventDate.getTime())) throw new Error('Tanggal acara tidak valid');
 
-    const themeSnap = await getDoc(doc(db, 'products', input.themeId));
+    const themeSnap = await getDoc(doc('products', input.themeId));
     if (!themeSnap.exists()) throw new Error('Tema tidak ditemukan');
     const theme = themeSnap.data();
 
@@ -146,9 +155,9 @@ export async function createSalesOrder(input) {
       },
       createdAt: new Date().toISOString()
     };
-    await setDoc(doc(db, 'orders', orderId), orderData);
+    await setDoc(doc('orders', orderId), orderData);
 
-    const pQuery = query(collection(db, 'promocodes'), where('code', '==', promo.code));
+    const pQuery = query(collection('promocodes'), where('code', '==', promo.code));
     const pSnap = await getDocs(pQuery);
     if (!pSnap.empty) {
       await updateDoc(pSnap.docs[0].ref, { used: (pSnap.docs[0].data().used || 0) + 1 });

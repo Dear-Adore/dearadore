@@ -22,7 +22,9 @@ export const metadata = {
     'Pilih tema undangan digital Dear Adore, lengkapi detail acara, dan bagikan undangan dengan RSVP, musik, serta video dari ponsel Anda.',
 };
 
-export const revalidate = 300;
+// Render on-demand on the Worker so build never requires FIREBASE_SERVICE_ACCOUNT;
+// catalogStore's unstable_cache (300s + tag revalidation) still caches Firestore reads in R2.
+export const dynamic = 'force-dynamic';
 
 const steps = [
   {
