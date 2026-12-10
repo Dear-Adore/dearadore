@@ -5,7 +5,7 @@ import { cookies } from 'next/headers';
 
 // User yang sedang login
 export async function getSessionUser() {
-  const cookieStore = cookies();
+  const cookieStore = await cookies();
   const uid = cookieStore.get('firebase_uid')?.value;
   if (!uid) return null;
   return { id: uid };

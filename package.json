@@ -5,11 +5,11 @@
   "scripts": {
     "dev": "next dev -p 3000",
     "dev:host": "next dev -H 0.0.0.0 -p 3000",
-    "build": "next build",
+    "build": "next build --webpack",
     "start": "next start",
-    "lint": "next lint",
-    "deploy": "opennextjs-cloudflare build --dangerouslyUseUnsupportedNextVersion && opennextjs-cloudflare deploy",
-    "preview": "opennextjs-cloudflare build --dangerouslyUseUnsupportedNextVersion && opennextjs-cloudflare preview"
+    "lint": "oxlint",
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview"
   },
   "dependencies": {
     "cheerio": "^1.2.0",
@@ -17,22 +17,23 @@
     "firebase-admin": "^14.5.0",
     "framer-motion": "^11.18.2",
     "lucide-react": "^0.475.0",
-    "next": "^14.2.24",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "react-is": "^18.3.1",
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-is": "^19.3.1",
     "recharts": "^3.10.1",
     "server-only": "^0.0.1"
   },
   "devDependencies": {
     "@cloudflare/next-on-pages": "^1.13.16",
-    "@opennextjs/cloudflare": "^1.20.9",
+    "@opennextjs/cloudflare": "^1.20.20",
     "@oxlint/plugins": "^1.87.0",
     "autoprefixer": "^10.6.1",
     "dotenv": "^18.0.5",
+    "eslint-config-next": "^16.5.1",
     "oxlint": "^1.87.0",
     "postcss": "^8.5.28",
     "tailwindcss": "^4.3.3",
-    "wrangler": "^4.148.0"
+    "wrangler": "^4.172.1"
   }
 }

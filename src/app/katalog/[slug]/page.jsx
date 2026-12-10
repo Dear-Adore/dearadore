@@ -17,7 +17,8 @@ export async function generateStaticParams() {
 const getCachedProduct = cache((slug) => getProductBySlug(slug));
 
 export async function generateMetadata({ params }) {
-  const found = await getCachedProduct(params.slug);
+  const { slug } = await params;
+  const found = await getCachedProduct(slug);
   if (!found) {
     return {
       title: 'Tema Tidak Ditemukan — Dear Adore',
@@ -36,7 +37,8 @@ export async function generateMetadata({ params }) {
 }
 
 export default async function ProductDetailPage({ params }) {
-  const found = await getCachedProduct(params.slug);
+  const { slug } = await params;
+  const found = await getCachedProduct(slug);
   if (!found) {
     notFound();
   }
@@ -74,5 +76,5 @@ export default async function ProductDetailPage({ params }) {
     additional: aFeat,
   };
 
-  return <ProductDetailClient product={prodData} features={featData} slug={params.slug} />;
+  return <ProductDetailClient product={prodData} features={featData} slug={slug} />;
 }
