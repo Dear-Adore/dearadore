@@ -146,9 +146,9 @@ export async function getActiveProducts() {
   try {
     return await getActiveProductsCached();
   } catch (error) {
-    // Never cache empty fallback on transient Firestore failure.
-    console.error('catalogStore: failed to load products from Firestore:', error);
-    return [];
+        console.error('catalogStore: failed to load products from Firestore:', error);
+    // Rethrow: jangan sampai ISR menyimpan halaman katalog kosong; Next mempertahankan versi terakhir yang sukses.
+    throw error;
   }
 }
 
@@ -173,7 +173,8 @@ export async function getProductBySlug(slug) {
     return await getProductBySlugCached(slug);
   } catch (error) {
     console.error('catalogStore: failed to load product by slug from Firestore:', error);
-    return null;
+    // Rethrow: gagal ambil data ≠ produk tidak ada (hindari 404 palsu yang ter-cache).
+    throw error;
   }
 }
 
