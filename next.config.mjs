@@ -24,6 +24,7 @@ const nextConfig = {
   turbopack: {},
   async redirects() {
     return [
+      { source: '/katalog/ivory-emboss', destination: '/katalog/letter-ivory', permanent: true },
       {
         source: '/profile',
         destination: '/',
